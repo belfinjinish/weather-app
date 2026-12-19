@@ -36,7 +36,8 @@ Then open http://localhost:3000
 ## Put it online (Render)
 
 1. Push this folder to a GitHub repository.
-2. On [render.com](https://render.com): **New → Web Service**, pick the repository, then set
+2. On [render.com](https://render.com): **New → Blueprint** and pick the repository; `render.yaml` holds the settings.
+   Or **New → Web Service**, pick the repository, then set
    - Build command: `npm install`
    - Start command: `npm start`
    - Instance type: Free

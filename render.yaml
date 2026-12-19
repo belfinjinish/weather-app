@@ -1,0 +1,9 @@
+# Render "Blueprint": tells render.com how to run this app (New -> Blueprint -> pick this repository).
+services:
+  - type: web
+    name: weather-app
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    autoDeploy: true   # every push to main updates the site
