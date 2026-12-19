@@ -2,7 +2,7 @@
 // Network first: when online everything comes fresh from the server (so code changes show up
 // on the next reload); each answer is also saved, and used when the network is unavailable.
 
-const CACHE = "weather-v2";
+const CACHE = "weather-v3";
 
 // The app itself, saved on install so it opens even if the first visit ends offline
 const APP_FILES = [
@@ -16,6 +16,14 @@ const APP_FILES = [
 const SAVED_API = ["/api/weather", "/api/cities", "/api/map/cities"];
 // The browser also asks Open-Meteo directly; keep those forecasts for offline use too
 const WEATHER_HOSTS = ["api.open-meteo.com", "air-quality-api.open-meteo.com"];
+
+// Every place ever viewed adds Open-Meteo answers; keep only the most recent ones
+const MAX_WEATHER_ENTRIES = 40;
+async function trimWeather() {
+  const cache = await caches.open(CACHE);
+  const keys = (await cache.keys()).filter((req) => WEATHER_HOSTS.includes(new URL(req.url).hostname));
+  await Promise.all(keys.slice(0, -MAX_WEATHER_ENTRIES).map((req) => cache.delete(req)));
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(APP_FILES)).then(() => self.skipWaiting()));
@@ -45,7 +53,8 @@ self.addEventListener("fetch", (event) => {
       .then((response) => {
         if (response.ok) {
           const copy = response.clone();
-          caches.open(CACHE).then((cache) => cache.put(request, copy));
+          // waitUntil keeps the worker alive until the copy is saved
+          event.waitUntil(caches.open(CACHE).then((cache) => cache.put(request, copy)).then(trimWeather));
         }
         return response;
       })

@@ -9,9 +9,10 @@ const { createCache } = require("../utils/cache");
 
 const router = express.Router();
 const MAX_CITIES = 12;
-const cache = createCache({ ttlMs: 10 * 60 * 1000 });   // keyed by the coordinate list
+const cache = createCache({ ttlMs: 10 * 60 * 1000 });
 
-const parseList = (value) => (value || "").toString().split(",").filter(Boolean).map(Number);
+// Rounded to 2 decimals (about 1 km) so nearby requests share one cache entry.
+const parseList = (value) => (value || "").toString().split(",").filter(Boolean).map((v) => Math.round(Number(v) * 100) / 100);
 
 router.get("/", async (req, res) => {
   const lats = parseList(req.query.lat);

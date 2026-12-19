@@ -60,7 +60,8 @@ WEATHER APP/
 │   │   └── map.js          GET /api/map/... - world map cities, name a clicked point
 │   └── utils/
 │       ├── cache.js        remembers answers for a few minutes (faster, fewer API calls)
-│       └── cityData.js     the local city list, distances, nearest city
+│       ├── cityData.js     the local city list, distances, nearest city
+│       └── rateLimit.js    limits API requests per visitor (120 a minute)
 ├── public/                 FRONTEND (runs in the browser)
 │   ├── index.html          page structure
 │   ├── manifest.webmanifest app name, icons and colours (for installing)

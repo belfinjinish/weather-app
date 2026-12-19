@@ -149,13 +149,15 @@
 
   // ---------- Sizing ----------
   function resize() {
+    const widthChanged = window.innerWidth !== W;
     dpr = Math.min(window.devicePixelRatio || 1, 1.5);   // capped to limit fill cost on high-DPI screens
     W = window.innerWidth;
     H = window.innerHeight;
     canvas.width = Math.round(W * dpr);
     canvas.height = Math.round(H * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    init();
+    // Phones change only the height when the address bar hides; keep the particles where they are.
+    if (widthChanged) init();
     if (!isAnimating()) drawStill();
   }
 

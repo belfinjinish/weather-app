@@ -7,31 +7,30 @@ const weatherRoutes = require("./routes/weather");
 const suggestRoutes = require("./routes/suggest");
 const cityRoutes = require("./routes/cities");
 const mapRoutes = require("./routes/map");
+const { rateLimit } = require("./utils/rateLimit");
 
 const app = express();
-// Hosting services such as Render choose the port and pass it in PORT; 3000 is for your own computer.
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.PORT || 3000;   // hosts such as Render set PORT
 
-app.disable("x-powered-by");   // don't advertise the server software to visitors
+app.disable("x-powered-by");
+app.set("trust proxy", 1);   // read the visitor's IP from the host's proxy header
 
-// Paths are resolved from __dirname so the server works regardless of the launch directory.
 app.use(express.static(path.join(__dirname, "..", "public")));
-
-// Leaflet is served straight from node_modules.
 app.use("/vendor/leaflet", express.static(path.join(__dirname, "..", "node_modules", "leaflet", "dist")));
 
-app.use(express.json());
+// Limits each visitor so nobody can use up the shared Open-Meteo allowance.
+app.use("/api", rateLimit({ windowMs: 60 * 1000, max: 120 }));
 
 app.use("/api/weather", weatherRoutes);
 app.use("/api/suggest", suggestRoutes);
 app.use("/api/cities", cityRoutes);
 app.use("/api/map", mapRoutes);
 
-// Unknown /api paths return JSON rather than Express's default HTML 404.
 app.use("/api", (req, res) => {
   res.status(404).json({ error: "Unknown API route." });
 });
 
-app.listen(PORT, () => {
+app.listen(PORT, (err) => {
+  if (err) throw err;
   console.log(`Server running at http://localhost:${PORT}`);
 });

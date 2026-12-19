@@ -71,7 +71,7 @@
     `weather_code,is_day,precipitation` +
     `&hourly=temperature_2m,weather_code,relative_humidity_2m,uv_index,precipitation,pressure_msl,` +
     `apparent_temperature,wind_speed_10m,precipitation_probability,is_day,wind_gusts_10m` +
-    `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,daylight_duration` +
     // 15-minute data; outside Europe and North America it is interpolated from hourly models
     `&minutely_15=precipitation&forecast_minutely_15=${RAIN_STEPS + 2}` +
     `&forecast_days=10&timezone=auto`;
@@ -82,8 +82,11 @@
 
   // Open-Meteo reports problems as { error: true, reason: "..." }; those become an Error
   // marked `upstream`, with the service's own reason in the message.
-  async function getJson(url, options) {
-    const response = await fetch(url, options);
+  async function getJson(url, { timeoutMs = 10000 } = {}) {
+    // A plain timer rather than AbortSignal.timeout, which older iPhones lack.
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const response = await fetch(url, { signal: controller.signal }).finally(() => clearTimeout(timer));
     const body = await response.json().catch(() => null);
     if (!response.ok || !body || body.error) {
       const err = new Error(`Open-Meteo ${response.status}: ${body?.reason || "unexpected answer"}`);
@@ -112,7 +115,7 @@
     let nextRain = null;
     const m15 = w.minutely_15;
     if (m15?.time?.length) {
-      const start = Math.max(0, m15.time.findLastIndex((t) => t <= w.current.time));
+      const start = Math.max(0, m15.time.filter((t) => t <= w.current.time).length - 1);   // times are in order
       nextRain = {
         time: m15.time.slice(start, start + RAIN_STEPS),
         mm: m15.precipitation.slice(start, start + RAIN_STEPS).map((mm) => mm ?? 0),
@@ -181,7 +184,11 @@
         code: w.daily.weather_code[i],
         description: describe(w.daily.weather_code[i]),
       })),
-      sun: { sunrise: w.daily.sunrise[0], sunset: w.daily.sunset[0] },
+      sun: {
+        sunrise: w.daily.sunrise[0],
+        sunset: w.daily.sunset[0],
+        daylight: Math.round((w.daily.daylight_duration?.[0] ?? 0) / 60),   // minutes
+      },
     };
   }
 
@@ -202,7 +209,7 @@
     }
     const [w, air] = await Promise.all([
       getJson(forecastUrl(p.latitude, p.longitude)),
-      getJson(airUrl(p.latitude, p.longitude), { signal: AbortSignal.timeout(5000) }).catch(() => null),
+      getJson(airUrl(p.latitude, p.longitude), { timeoutMs: 5000 }).catch(() => null),
     ]);
     return buildWeather(p, w, air);
   }

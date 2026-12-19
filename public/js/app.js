@@ -59,7 +59,6 @@ function renderCurrent(d) {
   const w = wind(d.current.windSpeed);
   $("wind").innerHTML = `${w.value}<small style="font-size:.9rem;color:var(--muted)">${w.unit}</small>`;
 
-  // Hourly pills are buttons so they are keyboard accessible
   $("hourly").innerHTML = d.hourly
     .map(
       (h, i) => `
@@ -244,7 +243,6 @@ function buildTips(d) {
       text: `Rain is likely ${at(h, wetIndex)} (${h.rainChance}% chance).` });
   }
 
-  // Air quality
   if (d.air && d.air.aqi > 100) {
     tips.push({ icon: "air", warn: true, title: d.air.aqi > 150 ? "Wear a mask outside" : "Go easy outdoors",
       text: `Air quality is ${levelFor(AQI_LEVELS, d.air.aqi).toLowerCase()} (AQI ${d.air.aqi}). Avoid long or hard exercise outside.` });
@@ -263,7 +261,6 @@ function buildTips(d) {
       text: `UV is high until ${clock(until).toUpperCase()} (up to ${Math.round(peak)}). Wear a hat and sunglasses.` });
   }
 
-  // Wind
   if (c.windSpeed >= 30) {
     const w = wind(c.windSpeed);
     tips.push({ icon: "wind", warn: true, title: "It's windy",
@@ -286,7 +283,6 @@ function buildTips(d) {
       text: `${best.i === 0 ? "Right now" : clock(best.h.time).toUpperCase()}: feels like ${deg(best.h.feelsLike)}, ${best.h.rainChance ?? 0}% chance of rain.` });
   }
 
-  // Dry day
   if (wetIndex < 0 && maxChance < 30) {
     tips.push({ icon: "umbrella", title: "No umbrella needed", text: "It should stay dry for the next 12 hours." });
   }
@@ -305,7 +301,7 @@ function renderTips(d) {
 }
 
 // ---------- Weather alerts ----------
-// The server decides which alerts apply; the wording and units are formatted here
+// weather-core.js decides which alerts apply; the wording and units are formatted here
 const ALERT_INFO = {
   storm:    { icon: () => iconFor(95), text: () => "Stay indoors during lightning and avoid open areas." },
   freezing: { icon: () => iconFor(67), text: () => "Roads and paths may become icy." },
@@ -323,8 +319,9 @@ function alertWhen(iso, d) {
   return `From ${clock(iso).toUpperCase()} ${iso.slice(0, 10) === nowHour.slice(0, 10) ? "today" : "tomorrow"}`;
 }
 
-// Dismissed alerts stay hidden until the tab is closed
-const alertKey = (d, a) => `${d.latitude},${d.longitude}|${a.type}|${a.from}`;
+// A dismissed alert stays hidden for the rest of the visit. The key uses the day, not the hour,
+// so it does not come back each hour while the condition lasts.
+const alertKey = (d, a) => `${d.latitude},${d.longitude}|${a.type}|${a.from.slice(0, 10)}`;
 function readDismissed() {
   try { return JSON.parse(sessionStorage.getItem("dismissedAlerts")) || []; } catch { return []; }
 }
@@ -393,12 +390,13 @@ $("tab-weekly").parentElement.addEventListener("keydown", (e) => {   // arrow ke
 });
 
 // ---------- Home: detail tiles ----------
+// Each band covers values below its limit: US AQI 0-50 Good, 51-100 Moderate; UV 0-2 Low, 3-5 Moderate
 const AQI_LEVELS = [
-  [50, "Good"], [100, "Moderate"], [150, "Unhealthy for sensitive groups"],
-  [200, "Unhealthy"], [300, "Very unhealthy"], [Infinity, "Hazardous"],
+  [51, "Good"], [101, "Moderate"], [151, "Unhealthy for sensitive groups"],
+  [201, "Unhealthy"], [301, "Very unhealthy"], [Infinity, "Hazardous"],
 ];
 const UV_LEVELS = [[3, "Low"], [6, "Moderate"], [8, "High"], [11, "Very high"], [Infinity, "Extreme"]];
-const levelFor = (table, v) => table.find(([max]) => v < max || max === Infinity)[1];
+const levelFor = (table, v) => table.find(([limit]) => Math.round(v) < limit)[1];
 const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const compassFor = (degrees) => COMPASS[Math.round(degrees / 45) % 8];
 
@@ -412,7 +410,20 @@ function cityMinutes(tz) {
     .format(new Date()).split(":").map(Number);
   return h * 60 + m;
 }
-const isoMinutes = (iso) => parseInt(iso.slice(11, 13), 10) * 60 + parseInt(iso.slice(14, 16), 10);
+
+// The city's local date and time as "YYYY-MM-DDTHH:MM", the same form as Open-Meteo's sun times.
+// Comparing whole date-times keeps sunsets after midnight and polar summers correct.
+function cityNowIso(tz) {
+  const p = {};
+  new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date()).forEach((part) => (p[part.type] = part.value));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+const isoMs = (iso) => Date.parse(`${iso}:00Z`);
+const isDaytime = (d, now = cityNowIso(d.timezone)) => now >= d.sun.sunrise && now < d.sun.sunset;
+const daylightMinutes = (d) =>
+  d.sun.daylight ?? Math.max(0, Math.round((isoMs(d.sun.sunset) - isoMs(d.sun.sunrise)) / 60000));
 
 // Daylight arc: the sun dot sits at the share of daylight that has passed
 function sunArc(progress) {
@@ -454,10 +465,11 @@ function renderTiles(d) {
     <div class="tile-sub">Peak today: ${Math.round(uvPeak)} (${levelFor(UV_LEVELS, uvPeak).toLowerCase()})</div>`;
 
   // Sunrise before dawn, sunset during the day, tomorrow's sunrise (approx.) after dusk
-  const now = cityMinutes(d.timezone), rise = isoMinutes(d.sun.sunrise), set = isoMinutes(d.sun.sunset);
-  const daytime = now >= rise && now < set;
+  const now = cityNowIso(d.timezone);
+  const daytime = isDaytime(d, now);
+  const span = isoMs(d.sun.sunset) - isoMs(d.sun.sunrise);
   const sun = `<div class="tile-value">${clock(daytime ? d.sun.sunset : d.sun.sunrise, true).toUpperCase()}</div>
-    ${sunArc((now - rise) / (set - rise))}
+    ${sunArc(span > 0 ? (isoMs(now) - isoMs(d.sun.sunrise)) / span : 0)}
     <div class="tile-sub">${daytime ? "Sunrise" : "Sunset"}: ${clock(daytime ? d.sun.sunrise : d.sun.sunset, true).toUpperCase()}</div>`;
 
   const w = wind(c.windSpeed);
@@ -551,7 +563,6 @@ function setupClock(d) {
   updateClock();
 }
 
-// Called every second
 function updateClock() {
   const d = state.data;
   if (!d || !state.clockFmt) return;
@@ -565,11 +576,7 @@ function updateClock() {
   $("clock-ampm").textContent = h24 < 12 ? "AM" : "PM";
   $("clock-date").textContent = `${p.weekday}, ${p.day} ${p.month}`;
 
-  // Day/night from the city's local time vs. today's sunrise and sunset
-  const toMin = (iso) => parseInt(iso.slice(11, 13), 10) * 60 + parseInt(iso.slice(14, 16), 10);
-  const nowMin = h24 * 60 + parseInt(p.minute, 10);
-  const isDay = nowMin >= toMin(d.sun.sunrise) && nowMin < toMin(d.sun.sunset);
-  // Only redraw the icon when day/night flips
+  const isDay = isDaytime(d);
   const dayNight = isDay ? "day" : "night";
   if ($("clock-icon").dataset.state !== dayNight) {
     $("clock-icon").dataset.state = dayNight;
@@ -609,9 +616,7 @@ function renderForecast(d) {
 function renderSun(d) {
   $("sunrise").textContent = clock(d.sun.sunrise, true);
   $("sunset").textContent = clock(d.sun.sunset, true);
-  const mins =
-    (parseInt(d.sun.sunset.slice(11, 13)) * 60 + parseInt(d.sun.sunset.slice(14, 16))) -
-    (parseInt(d.sun.sunrise.slice(11, 13)) * 60 + parseInt(d.sun.sunrise.slice(14, 16)));
+  const mins = daylightMinutes(d);
   $("sun-note").textContent = `Daylight today: ${Math.floor(mins / 60)}h ${mins % 60}m`;
 }
 
@@ -842,8 +847,15 @@ function getPosition() {
 async function placeFor(position) {
   const lat = Number(position.coords.latitude.toFixed(4));
   const lon = Number(position.coords.longitude.toFixed(4));
-  const p = await (await fetch(`/api/map/place?lat=${lat}&lon=${lon}`)).json();
-  return { city: p.name, lat, lon, country: p.country, mine: true };
+  try {
+    const res = await fetch(`/api/map/place?lat=${lat}&lon=${lon}`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const p = await res.json();
+    return { city: p.name, lat, lon, country: p.country, mine: true };
+  } catch {
+    // The weather still works without a place name
+    return { city: `${lat.toFixed(2)}°, ${lon.toFixed(2)}°`, lat, lon, country: "", mine: true };
+  }
 }
 
 const LOCATION_ERRORS = {
@@ -965,6 +977,8 @@ function attachSuggest({ input, list, container, onPick }) {
   }
 
   function pick(s) {
+    clearTimeout(timer);
+    latest++;   // a search still on its way must not reopen the list
     input.value = s.name;
     items = [];
     close();
@@ -1132,7 +1146,8 @@ function openSharedLink(hash) {
   const name = (p.get("name") || "").trim().slice(0, 100);
   if (!name) return false;
   const lat = Number(p.get("lat")), lon = Number(p.get("lon"));
-  const hasCoords = p.has("lat") && p.has("lon") && Number.isFinite(lat) && Number.isFinite(lon);
+  const hasCoords = p.get("lat") && p.get("lon") && Number.isFinite(lat) && Number.isFinite(lon) &&
+    Math.abs(lat) <= 90 && Math.abs(lon) <= 180;
   state.userPicked = true;
   loadCity(name, hasCoords ? { lat, lon, country: p.get("country") || "" } : undefined);
   return true;
@@ -1147,9 +1162,10 @@ state.saved = [];   // [{ name, country, latitude, longitude, weather }]
 const toUnit = (c) => Math.round(state.unit === "C" ? c : (c * 9) / 5 + 32);
 const savedKey = (c) => `${c.name}|${c.country}`;
 
-// A city is identified by name + country
+// A city is identified by name, country and position (two towns can share a name and country)
 function savedMatch(d) {
-  return d && state.saved.find((c) => c.name === d.city && c.country === d.country);
+  return d && state.saved.find((c) => c.name === d.city && c.country === d.country &&
+    Math.abs(c.latitude - d.latitude) < 0.05 && Math.abs(c.longitude - d.longitude) < 0.05);
 }
 
 function readSaved() {
@@ -1214,7 +1230,7 @@ function renderSaved() {
       const w = c.weather;
       const isCurrent = current === c;
       return `
-      <div class="saved-card ${isCurrent ? "current" : ""}">
+      <div class="saved-card ${isCurrent ? "is-current" : ""}">
         <button type="button" class="sc-remove" data-remove="${i}" aria-label="Remove ${esc(c.name)}">×</button>
         <button type="button" class="sc-open" data-open="${i}">
           <span class="sc-icon">${w ? iconFor(w.code, w.isDay) : Icons.pin()}</span>
@@ -1252,14 +1268,15 @@ function toggleSave() {
     showMessage(`You can save up to ${MAX_SAVED} cities. Remove one first.`, true);
     return;
   } else {
-    state.saved.push({ name: d.city, country: d.country, latitude: d.latitude, longitude: d.longitude, weather: summaryFrom(d) });
+    state.saved = [...state.saved, { name: d.city, country: d.country, latitude: d.latitude, longitude: d.longitude, weather: summaryFrom(d) }];
   }
   writeSaved();
   renderSaved();
 }
 
 function removeSaved(index) {
-  state.saved.splice(index, 1);
+  // A new array, so a weather lookup still running for the old list can't fill the wrong cards
+  state.saved = state.saved.filter((_, i) => i !== index);
   writeSaved();
   renderSaved();
 }
@@ -1476,7 +1493,7 @@ function showCompare() {
 
 for (const side of SIDES) {
   const box = $(`cmp-${side}`);
-  attachSuggest({
+  const suggest = attachSuggest({
     input: box,
     list: $(`cmp-${side}-list`),
     container: box.parentElement,
@@ -1485,6 +1502,7 @@ for (const side of SIDES) {
   // Enter without choosing a suggestion: look the name up
   box.addEventListener("keydown", (e) => {
     if (e.key !== "Enter" || e.defaultPrevented || !box.value.trim()) return;
+    suggest.cancel();
     compare[side] = { city: box.value.trim() };
     loadCompare(side);
   });
@@ -1567,7 +1585,7 @@ const COMPARE_ROWS = [
   ["UV index", (d) => `${Math.round(d.current.uv)} now, ${Math.round(Math.max(...d.chart.uv.slice(0, 24)))} at peak`],
   ["Air quality", (d) => (d.air ? `${d.air.aqi}, ${levelFor(AQI_LEVELS, d.air.aqi).toLowerCase()}` : "–")],
   ["Sunrise / sunset", (d) => `${clock(d.sun.sunrise, true).toUpperCase()} / ${clock(d.sun.sunset, true).toUpperCase()}`],
-  ["Daylight", (d) => duration(isoMinutes(d.sun.sunset) - isoMinutes(d.sun.sunrise))],
+  ["Daylight", (d) => duration(daylightMinutes(d))],
   ["Local time", (d) => localTime(d.timezone)],
 ];
 
@@ -1741,6 +1759,7 @@ route();
 // Start with the home city, else the last viewed place, else the visitor's location (or Chennai)
 let startPlace = readHomeCity();
 try { startPlace ||= JSON.parse(localStorage.getItem("lastPlace")); } catch { startPlace = null; }
-if (state.openedLink) { /* a shared link is already loading */ }
-else if (startPlace && startPlace.city) loadCity(startPlace.city, startPlace);
-else firstVisit();
+if (!state.openedLink) {   // a shared link loads its own city
+  if (startPlace && startPlace.city) loadCity(startPlace.city, startPlace);
+  else firstVisit();
+}

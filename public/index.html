@@ -59,8 +59,8 @@
 
         <div class="controls">
           <form id="search-form" class="search">
-            <span class="search-icon">⌕</span>
-            <input id="city-input" type="text" placeholder="Search city" autocomplete="off" required
+            <span class="search-icon" aria-hidden="true">⌕</span>
+            <input id="city-input" type="text" aria-label="Search city" placeholder="Search city" autocomplete="off" required
                    role="combobox" aria-expanded="false" aria-controls="suggestions" aria-autocomplete="list" />
             <!-- Shown only where the browser supports speech recognition -->
             <button type="button" class="mic-btn" id="mic-btn" aria-label="Search by voice" title="Search by voice" hidden>
@@ -72,8 +72,8 @@
             <span data-icon="locate"></span>
           </button>
           <div class="toggle" id="unit-toggle">
-            <button data-unit="C" class="active">C°</button>
-            <button data-unit="F">F°</button>
+            <button type="button" data-unit="C" class="active">C°</button>
+            <button type="button" data-unit="F">F°</button>
           </div>
         </div>
       </header>
@@ -83,7 +83,7 @@
       <!-- Weather alerts for the next 24 hours (home and dashboard) -->
       <div id="alerts" class="alerts" role="region" aria-label="Weather alerts" hidden></div>
 
-      <!-- Views are switched by the hash router in app.js (#/home, #/dashboard, #/map, #/settings) -->
+      <!-- Views are switched by the hash router in app.js (#/home, #/dashboard, #/map, #/compare, #/settings) -->
 
       <!-- Home -->
       <section class="view home" id="view-home" aria-labelledby="hero-city" hidden>
@@ -216,10 +216,10 @@
             <div class="card-head">
               <h2>Overview</h2>
               <div class="toggle small" id="metric-toggle">
-                <button data-metric="humidity" class="active">Humidity</button>
-                <button data-metric="uv">UV index</button>
-                <button data-metric="rain">Rainfall</button>
-                <button data-metric="pressure">Pressure</button>
+                <button type="button" data-metric="humidity" class="active">Humidity</button>
+                <button type="button" data-metric="uv">UV index</button>
+                <button type="button" data-metric="rain">Rainfall</button>
+                <button type="button" data-metric="pressure">Pressure</button>
               </div>
             </div>
             <div class="chip" id="avg-chip"></div>
@@ -233,14 +233,14 @@
             <div class="card-head">
               <h2>Forecasts</h2>
               <div class="toggle small" id="days-toggle">
-                <button data-days="3" class="active">3 days</button>
-                <button data-days="10">10 days</button>
+                <button type="button" data-days="3" class="active">3 days</button>
+                <button type="button" data-days="10">10 days</button>
               </div>
             </div>
             <div id="forecast-list" class="forecast-list"></div>
           </section>
 
-          <!-- Saved cities (kept in this browser; weather from /api/cities) -->
+          <!-- Saved cities (kept in this browser) -->
           <section class="saved" id="saved">
             <button type="button" class="saved-add" id="saved-add">
               <span class="plus">+</span>

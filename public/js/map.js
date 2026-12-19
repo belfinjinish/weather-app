@@ -99,7 +99,9 @@
 
   async function loadMajorCities() {
     try {
-      const cities = await (await fetch("/api/map/cities")).json();
+      const res = await fetch("/api/map/cities");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const cities = await res.json();
       const renderer = L.canvas({ padding: 0.5 });   // single canvas renderer for performance
       for (const c of cities) {
         // Draw each dot on the adjacent world copies as well, otherwise the wrapped
@@ -138,7 +140,9 @@
       .openOn(world);
 
     try {
-      const place = await (await fetch(`/api/map/place?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`)).json();
+      const res = await fetch(`/api/map/place?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const place = await res.json();
       const box = document.createElement("div");
       box.innerHTML = `
         <strong>${esc(place.name)}</strong>
