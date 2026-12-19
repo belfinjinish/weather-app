@@ -1,6 +1,6 @@
 # Weather App
 
-A full-stack weather dashboard: search any city, see current weather, the next 12 hours, a 7-day chart, a 10-day forecast, the city's live local time, weather alerts, rain for the next 2 hours, and save favourite cities. On the first visit it asks for your location (or opens Chennai). It can be installed as an app, works offline with the last weather it loaded, and refreshes itself every 15 minutes. Search by typing or by voice (mic button, where the browser supports it).
+A full-stack weather dashboard: search any city, see current weather, the next 12 hours, a 7-day chart, a 10-day forecast, the city's live local time, weather alerts, rain for the next 2 hours, and save favourite cities. On the first visit it asks which city to show (or uses your location, if you allow it). It can be installed as an app, works offline with the last weather it loaded, and refreshes itself every 15 minutes. Search by typing or by voice (mic button, where the browser supports it).
 
 Pages (hash routes, so links and the Back button work):
 

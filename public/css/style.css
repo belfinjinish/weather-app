@@ -708,6 +708,23 @@ h2 { font-size: 1.5rem; font-weight: 400; }
 .pop-chip small { color: var(--muted); font-size: 0.75rem; }
 .pop-chip:hover { border-color: var(--accent-text); }
 
+/* ---------- Welcome (first visit, before a city is chosen) ---------- */
+.home:not(.is-welcome) > .welcome { display: none; }
+.home.is-welcome > :not(.welcome) { display: none; }
+.welcome {
+  display: flex; flex-direction: column; align-items: center; text-align: center; gap: 14px;
+  padding: 64px 16px 40px; text-shadow: 0 2px 18px var(--shadow);
+}
+.welcome-title { font-size: 2rem; font-weight: 400; max-width: 640px; }
+.welcome-text { color: var(--muted); }
+.welcome-pick { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.welcome-search { text-shadow: none; }
+.welcome-search input { width: 260px; padding: 13px 0; font-size: 1rem; }
+.welcome-search .suggestions { left: 0; right: auto; text-align: left; }
+.welcome-locate { padding: 12px 18px; border-radius: 999px; text-shadow: none; }
+.welcome-or { margin-top: 18px; }
+.welcome-popular { justify-content: center; max-width: 720px; text-shadow: none; }
+
 /* ---------- Voice search and sharing ---------- */
 .mic-btn {
   flex: 0 0 auto; width: 30px; height: 30px; margin-right: -8px; border-radius: 50%;
@@ -1009,6 +1026,10 @@ h2 { font-size: 1.5rem; font-weight: 400; }
 /* Phone (<= 480px): tighter spacing, 2x2 stats grid */
 @media (max-width: 480px) {
   .card { padding: 16px; border-radius: 18px; }
+  .welcome { padding-top: 36px; }
+  .welcome-title { font-size: 1.5rem; }
+  .welcome-pick { width: 100%; }
+  .welcome-search { flex-basis: 100%; }   /* full row; the location button wraps below */
   h2 { font-size: 1.3rem; }
 
   .current-top {

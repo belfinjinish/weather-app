@@ -134,6 +134,7 @@ const deg = (c) => `${toUnit(c)}°`;
 
 function renderHome(d) {
   const today = d.forecast[0];
+  $("view-home").classList.remove("is-welcome");
   $("view-home").removeAttribute("aria-busy");
   $("hero-greeting").textContent = greetingFor(Math.floor(cityMinutes(d.timezone) / 60));   // the city's time of day
   // A locate mark shows the city came from the visitor's own position
@@ -151,6 +152,7 @@ function renderHome(d) {
 // Grey placeholder shapes while the weather loads, in the same layout as the real content
 function renderHomeSkeleton(note = "Loading weather…") {
   const bar = (cls) => `<span class="skel ${cls}"></span>`;
+  $("view-home").classList.remove("is-welcome");
   $("view-home").setAttribute("aria-busy", "true");
   $("hero-greeting").textContent = note;
   $("hero-city").innerHTML = bar("skel-city");
@@ -168,12 +170,11 @@ function renderHomeSkeleton(note = "Loading weather…") {
   $("tiles").innerHTML = tile("tile-wide") + tile().repeat(7);
 }
 
-// Shown when the very first load fails, so the placeholders don't shimmer forever
-function renderHomeError(text) {
+// Before any city has loaded, Home asks the visitor to choose one
+function showWelcome() {
+  $("view-home").classList.add("is-welcome");
   $("view-home").removeAttribute("aria-busy");
-  $("hero-greeting").textContent = "";
-  $("hero-city").textContent = text;
-  for (const id of ["hero-temp", "hero-desc", "hero-range", "panel-hourly", "panel-weekly", "tiles"]) $(id).innerHTML = "";
+  $("alerts").hidden = true;
 }
 
 // ---------- Home: rain in the next 2 hours ----------
@@ -740,6 +741,7 @@ function render() {
   drawChart();
   window.WeatherBackground?.setWeather(d.current.code, d.current.isDay);
   $("dashboard").hidden = false;
+  $("dashboard-empty").hidden = true;
   window.WeatherMap?.update(d);   // after unhiding the dashboard so the mini map can measure its container
 }
 
@@ -795,7 +797,7 @@ async function loadCity(city, place, { note, quiet = false } = {}) {
       renderHome(state.data);
       renderAlerts(state.data);
     }
-    else renderHomeError(text);
+    else showWelcome();
   };
 
   try {
@@ -883,28 +885,17 @@ async function useMyLocation() {
 }
 $("locate-btn").addEventListener("click", useMyLocation);
 
-// First visit: ask for the visitor's location. The permission prompt can stay open as long as the
-// visitor ignores it, so Chennai loads after a few seconds; if location is allowed later it still
-// replaces Chennai, unless the visitor has picked a city by then.
+// First visit: Home shows the welcome screen while the browser asks for the visitor's location.
+// If location is allowed, that city opens (unless the visitor has already chosen one);
+// if it is blocked or ignored, the welcome screen simply stays.
 function firstVisit() {
-  renderHomeSkeleton("Finding your location…");
-  let fellBack = false;
-  const fallback = () => {
-    if (fellBack || state.userPicked) return;
-    fellBack = true;
-    loadCity("Chennai");
-  };
-  const timer = setTimeout(fallback, 6000);
+  showWelcome();
   getPosition()
     .then(placeFor)
     .then((place) => {
-      clearTimeout(timer);
       if (!state.userPicked) loadCity(place.city, place, { note: "Your location" });
     })
-    .catch(() => {
-      clearTimeout(timer);
-      fallback();
-    });
+    .catch(() => {});
 }
 
 // ---------- Search autocomplete ----------
@@ -1035,6 +1026,34 @@ const mainSuggest = attachSuggest({
   list: $("suggestions"),
   container: $("search-form"),
   onPick: (s) => openCity(s.name, placeOf(s)),
+});
+
+// ---------- Welcome screen ----------
+// A city chosen here opens on Home, where the visitor already is.
+function openFromWelcome(city, place) {
+  state.userPicked = true;
+  $("welcome-input").blur();
+  loadCity(city, place);
+}
+const welcomeSuggest = attachSuggest({
+  input: $("welcome-input"),
+  list: $("welcome-list"),
+  container: $("welcome-form"),
+  onPick: (s) => openFromWelcome(s.name, placeOf(s)),
+});
+$("welcome-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  welcomeSuggest.cancel();
+  const city = $("welcome-input").value.trim();
+  if (city) openFromWelcome(city);
+});
+$("welcome-locate").addEventListener("click", useMyLocation);
+$("welcome-popular").innerHTML = $("popular").innerHTML;
+$("welcome-popular").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-popular]");
+  if (!chip) return;
+  const [name, country, lat, lon] = POPULAR[Number(chip.dataset.popular)];
+  openFromWelcome(name, { lat, lon, country });
 });
 
 // ---------- Voice search ----------
@@ -1450,17 +1469,17 @@ $("clear-home-city").addEventListener("click", () => {
 // Two cities side by side. The picks last for this visit; the weather comes from getWeather.
 const compare = { a: null, b: null, data: { a: null, b: null }, seq: { a: 0, b: 0 } };
 const SIDES = ["a", "b"];
-const CHENNAI = { city: "Chennai", lat: 13.0827, lon: 80.2707, country: "India" };
 const samePlace = (p, q) => p && q && p.lat != null && Math.abs(p.lat - q.lat) < 0.01 && Math.abs(p.lon - q.lon) < 0.01;
 
 // First city: the one on screen. Second: a saved city, else a popular one, that is different.
 function compareDefaults() {
   const d = state.data;
-  compare.a ||= d ? { city: d.city, lat: d.latitude, lon: d.longitude, country: d.country } : CHENNAI;
-  compare.b ||= [
+  const choices = [
     ...state.saved.map((c) => ({ city: c.name, lat: c.latitude, lon: c.longitude, country: c.country })),
     ...POPULAR.map(([city, country, lat, lon]) => ({ city, lat, lon, country })),
-  ].find((p) => !samePlace(p, compare.a));
+  ];
+  compare.a ||= d ? { city: d.city, lat: d.latitude, lon: d.longitude, country: d.country } : choices[0];
+  compare.b ||= choices.find((p) => !samePlace(p, compare.a));
 }
 
 async function loadCompare(side) {
@@ -1756,7 +1775,7 @@ $("today").textContent = new Date().toLocaleDateString("en-GB", {
 });
 route();
 
-// Start with the home city, else the last viewed place, else the visitor's location (or Chennai)
+// Start with the home city, else the last viewed place, else the welcome screen
 let startPlace = readHomeCity();
 try { startPlace ||= JSON.parse(localStorage.getItem("lastPlace")); } catch { startPlace = null; }
 if (!state.openedLink) {   // a shared link loads its own city

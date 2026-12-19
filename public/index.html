@@ -87,6 +87,26 @@
 
       <!-- Home -->
       <section class="view home" id="view-home" aria-labelledby="hero-city" hidden>
+        <!-- First visit: choose a city (shown until a city has loaded) -->
+        <div class="welcome" id="welcome">
+          <small class="eyebrow">Welcome</small>
+          <h2 class="welcome-title">Which city's weather would you like to see?</h2>
+          <p class="welcome-text">Search for any city or town, or use your location.</p>
+          <div class="welcome-pick">
+            <form id="welcome-form" class="search welcome-search">
+              <span class="search-icon" aria-hidden="true">⌕</span>
+              <input id="welcome-input" type="text" aria-label="Search city" placeholder="Type a city name" autocomplete="off"
+                     role="combobox" aria-expanded="false" aria-controls="welcome-list" aria-autocomplete="list" />
+              <ul id="welcome-list" class="suggestions" role="listbox" hidden></ul>
+            </form>
+            <button type="button" class="btn welcome-locate" id="welcome-locate">
+              <span data-icon="locate"></span>Use my location
+            </button>
+          </div>
+          <small class="muted welcome-or">Or start with a popular city</small>
+          <div class="popular welcome-popular" id="welcome-popular"></div>
+        </div>
+
         <!-- Centred current conditions over the sky -->
         <div class="hero">
           <small class="eyebrow" id="hero-greeting"></small>
@@ -142,6 +162,7 @@
 
       <!-- Dashboard: the grid stays hidden until the first weather response -->
       <section class="view" id="view-dashboard" aria-label="Dashboard" hidden>
+        <p class="empty-note" id="dashboard-empty">No city chosen yet. Search for one above, or <a href="#/home" class="link">pick one on Home</a>.</p>
         <div id="dashboard" class="grid" hidden>
 
           <!-- Current weather and hourly strip -->
