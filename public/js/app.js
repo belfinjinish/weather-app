@@ -1,0 +1,1292 @@
+// Frontend controller: hash router (home, dashboard, map, settings), weather loading and
+// rendering, search autocomplete, saved cities, settings and theme.
+// Depends on Icons (icons.js), window.WeatherBackground and window.WeatherMap (map.js).
+
+const $ = (id) => document.getElementById(id);
+
+// ---------- State ----------
+const state = {
+  data: null,        // last /api/weather response
+  unit: localStorage.getItem("unit") === "F" ? "F" : "C",
+  metric: "humidity",// selected chart tab
+  days: 3,           // 3 | 10 forecast days
+  hour: 0,           // selected hourly pill index (0 = now)
+};
+
+// ---------- Helpers ----------
+const iconFor = (code, isDay = true) => Icons.weather(code, isDay);
+
+// Wind speed in km/h for Celsius, mph for Fahrenheit
+function wind(kmh) {
+  return state.unit === "C"
+    ? { value: Math.round(kmh), unit: "km/h" }
+    : { value: Math.round(kmh * 0.621371), unit: "mph" };
+}
+
+// Celsius to the selected unit, with an explicit + sign for positive values
+function temp(c) {
+  const v = Math.round(state.unit === "C" ? c : (c * 9) / 5 + 32);
+  return (v > 0 ? "+" : "") + v + "°";
+}
+
+// "2026-12-19T14:30" -> "2:30 pm". Parses the string directly so the city's local time
+// is not shifted into the browser's timezone.
+function clock(iso, withMinutes = false) {
+  const h = parseInt(iso.slice(11, 13), 10);
+  const m = iso.slice(14, 16);
+  const hour = (h % 12 || 12) + (withMinutes ? ":" + m : "");
+  return `${hour} ${h < 12 ? "am" : "pm"}`;
+}
+
+const weekday = (iso) => new Date(iso.slice(0, 10) + "T00:00:00").toLocaleDateString("en-US", { weekday: "short" });
+
+function showMessage(text, isError = false) {
+  const el = $("message");
+  el.textContent = text;
+  el.className = isError ? "message error" : "message";
+  el.hidden = false;
+}
+const hideMessage = () => ($("message").hidden = true);
+
+// ---------- Render ----------
+function renderCurrent(d) {
+  $("big-icon").innerHTML = iconFor(d.current.code, d.current.isDay);
+  $("city").textContent = d.city;
+  $("country").textContent = d.country;
+  $("temp").textContent = temp(d.current.temperature);
+  $("humidity").textContent = d.current.humidity + "%";
+
+  const w = wind(d.current.windSpeed);
+  $("wind").innerHTML = `${w.value}<small style="font-size:.9rem;color:var(--muted)">${w.unit}</small>`;
+
+  // Hourly pills are buttons so they are keyboard accessible
+  $("hourly").innerHTML = d.hourly
+    .map(
+      (h, i) => `
+      <button type="button" class="hour ${i === state.hour ? "selected" : ""}" data-index="${i}"
+              aria-pressed="${i === state.hour}">
+        <span>${i === 0 ? "Now" : clock(h.time)}</span>
+        <span class="h-icon">${iconFor(h.code, h.isDay !== false)}</span>
+        <span>${Math.round(state.unit === "C" ? h.temp : (h.temp * 9) / 5 + 32)}°</span>
+      </button>`
+    )
+    .join("");
+
+  renderHourDetail(d);
+}
+
+function renderHourDetail(d) {
+  const h = d.hourly[state.hour];
+  if (!h) return;
+  const title = state.hour === 0 ? "Now" : `${weekday(h.time)} ${clock(h.time)}`;
+  const tile = (label, value) => `<div class="hd-tile"><span>${label}</span><strong>${value}</strong></div>`;
+  const show = (v, format) => (v == null || Number.isNaN(v) ? "–" : format(v));
+  const dayNight = h.isDay == null ? "" : ` · ${h.isDay ? "Day" : "Night"}`;
+
+  $("hour-detail").innerHTML = `
+    <div class="hd-head">
+      <div class="hd-icon">${iconFor(h.code, h.isDay !== false)}</div>
+      <div class="hd-name">
+        <strong>${title}</strong>
+        <span>${h.description || ""}${dayNight}</span>
+      </div>
+      <div class="hd-temp">${temp(h.temp)}</div>
+    </div>
+    <div class="hd-grid">
+      ${tile("Feels like", show(h.feelsLike, temp))}
+      ${tile("Humidity", show(h.humidity, (v) => `${v}%`))}
+      ${tile("Wind", show(h.windSpeed, (v) => { const w = wind(v); return `${w.value} ${w.unit}`; }))}
+      ${tile("Chance of rain", show(h.rainChance, (v) => `${v}%`))}
+      ${tile("Rainfall", show(h.rain, (v) => `${v} mm`))}
+      ${tile("UV index", show(h.uv, (v) => v.toFixed(1)))}
+      ${tile("Pressure", show(h.pressure, (v) => `${Math.round(v)} hPa`))}
+    </div>`;
+}
+
+$("hourly").addEventListener("click", (e) => {
+  const pill = e.target.closest(".hour");
+  if (!pill) return;
+  state.hour = Number(pill.dataset.index);
+  $("hourly").querySelectorAll(".hour").forEach((p, i) => {
+    p.classList.toggle("selected", i === state.hour);
+    p.setAttribute("aria-pressed", i === state.hour);
+  });
+  renderHourDetail(state.data);
+});
+
+function renderLocation(d) {
+  $("loc-name").textContent = `${d.city}, ${d.country}`;
+  $("loc-desc").textContent = d.current.description;
+  $("loc-feels").textContent = `Feels like ${temp(d.current.feelsLike)}`;
+  $("loc-lat").textContent = d.latitude.toFixed(2);
+  $("loc-lon").textContent = d.longitude.toFixed(2);
+}
+
+// ---------- Home page ----------
+function greetingFor(hour) {
+  if (hour < 5) return "Good night";
+  if (hour < 12) return "Good morning";
+  if (hour < 17) return "Good afternoon";
+  return "Good evening";
+}
+
+// Temperature without the "+" sign, for the large home-page numbers
+const deg = (c) => `${toUnit(c)}°`;
+
+function renderHome(d) {
+  const today = d.forecast[0];
+  $("view-home").removeAttribute("aria-busy");
+  $("hero-greeting").textContent = greetingFor(Math.floor(cityMinutes(d.timezone) / 60));   // the city's time of day
+  // A locate mark shows the city came from the visitor's own position
+  $("hero-city").innerHTML = (d.mine ? `<span class="hero-pin" title="Your location">${Icons.ui("locate")}</span>` : "") + esc(d.city);
+  $("hero-temp").textContent = deg(d.current.temperature);
+  $("hero-desc").textContent = d.current.description;
+  $("hero-range").textContent = today ? `H:${deg(today.max)}  L:${deg(today.min)}` : "";
+  renderPills(d);
+  renderNextRain(d);
+  renderTiles(d);
+  updateFreshness();
+}
+
+// Grey placeholder shapes while the weather loads, in the same layout as the real content
+function renderHomeSkeleton(note = "Loading weather…") {
+  const bar = (cls) => `<span class="skel ${cls}"></span>`;
+  $("view-home").setAttribute("aria-busy", "true");
+  $("hero-greeting").textContent = note;
+  $("hero-city").innerHTML = bar("skel-city");
+  $("hero-temp").innerHTML = bar("skel-temp");
+  $("hero-desc").innerHTML = bar("skel-desc");
+  $("hero-range").innerHTML = bar("skel-range");
+  $("hero-updated").textContent = "";
+  $("panel-hourly").innerHTML = `<div class="pill skel"></div>`.repeat(12);
+  $("panel-weekly").innerHTML = `<div class="pill skel"></div>`.repeat(10);
+  $("rain-next").hidden = true;
+  $("alerts").hidden = true;
+  const tile = (cls = "") =>
+    `<div class="card tile ${cls}">${bar("skel-head")}${bar("skel-value")}${bar("skel-sub")}</div>`;
+  $("tiles").innerHTML = tile("tile-wide") + tile().repeat(7);
+}
+
+// Shown when the very first load fails, so the placeholders don't shimmer forever
+function renderHomeError(text) {
+  $("view-home").removeAttribute("aria-busy");
+  $("hero-greeting").textContent = "";
+  $("hero-city").textContent = text;
+  for (const id of ["hero-temp", "hero-desc", "hero-range", "panel-hourly", "panel-weekly", "tiles"]) $(id).innerHTML = "";
+}
+
+// ---------- Home: rain in the next 2 hours ----------
+const RAIN_WET = 0.1;   // mm per 15 minutes that counts as rain
+// Intensity from the hourly rate (mm/h): light < 2.5, moderate < 7.6, heavy above
+const rainWord = (mmPer15) => (mmPer15 * 4 >= 7.6 ? "Heavy rain" : mmPer15 * 4 >= 2.5 ? "Moderate rain" : "Light rain");
+
+function rainHeadline(mm, step) {
+  const wet = mm.map((v) => v >= RAIN_WET);
+  const hours = (mm.length * step) / 60;
+  if (!wet.includes(true)) return `No rain expected in the next ${hours} hours`;
+  const word = rainWord(Math.max(...mm));
+  if (wet[0]) {
+    const stop = wet.indexOf(false);
+    return stop < 0 ? `${word} for at least the next ${hours} hours` : `${word} now, stopping in about ${stop * step} min`;
+  }
+  return `${word} starting in about ${wet.indexOf(true) * step} min`;
+}
+
+function renderNextRain(d) {
+  const box = $("rain-next");
+  const r = d.nextRain;
+  if (!r || !r.mm.length) { box.hidden = true; return; }
+  const step = 15;
+  const headline = rainHeadline(r.mm, step);
+  const dry = !r.mm.some((v) => v >= RAIN_WET);
+
+  // A dry forecast is a single line; bars only appear when there is rain to show
+  let chart = "";
+  if (!dry) {
+    const label = (i) => (i === 0 ? "Now" : i * step < 60 ? `${i * step} min` : `${Math.floor((i * step) / 60)} h${(i * step) % 60 ? " " + ((i * step) % 60) : ""}`);
+    const bars = r.mm.map((mm, i) => {
+      const height = mm >= RAIN_WET ? Math.max(10, Math.min(100, ((mm * 4) / 10) * 100)) : 3;   // 10 mm/h fills the bar
+      return `<div class="rain-bar ${mm >= RAIN_WET ? "wet" : ""}" title="${label(i)}: ${mm} mm"><i style="height:${height.toFixed(0)}%"></i></div>`;
+    }).join("");
+    const axis = r.mm.map((_, i) => `<span>${i % 2 === 0 ? label(i) : ""}</span>`).join("");
+    chart = `<div class="rain-chart" role="img" aria-label="${headline}">
+        <div class="rain-bars">${bars}</div>
+        <div class="rain-axis" aria-hidden="true">${axis}</div>
+      </div>`;
+  }
+
+  box.classList.toggle("dry", dry);
+  box.innerHTML = `
+    <div class="rain-head">
+      <span class="rain-icon">${Icons.ui("rain")}</span>
+      <div><strong>${headline}</strong><small>Next 2 hours, in 15-minute steps</small></div>
+    </div>${chart}`;
+  box.hidden = false;
+}
+
+// ---------- Weather alerts ----------
+// The server decides which alerts apply; the wording and units are formatted here
+const ALERT_INFO = {
+  storm:    { icon: () => iconFor(95), text: () => "Stay indoors during lightning and avoid open areas." },
+  freezing: { icon: () => iconFor(67), text: () => "Roads and paths may become icy." },
+  rain:     { icon: () => iconFor(65), text: (p) => `Up to ${p.toFixed(1)} mm in an hour. Flooding is possible in low areas.` },
+  snow:     { icon: () => iconFor(75), text: () => "Travel may be difficult." },
+  wind:     { icon: () => Icons.ui("wind"), text: (p) => { const w = wind(p); return `Gusts up to ${w.value} ${w.unit}. Secure loose objects.`; } },
+  heat:     { icon: () => Icons.ui("feels"), text: (p) => `Feels like up to ${deg(p)}. Drink water and avoid the midday sun.` },
+  cold:     { icon: () => Icons.ui("feels"), text: (p) => `Feels like down to ${deg(p)}. Cover exposed skin.` },
+};
+
+// "now", "from 4 AM today", "from 2 AM tomorrow" (alerts cover the next 24 hours)
+function alertWhen(iso, d) {
+  const nowHour = d.hourly[0]?.time || "";
+  if (iso === nowHour) return "Now";
+  return `From ${clock(iso).toUpperCase()} ${iso.slice(0, 10) === nowHour.slice(0, 10) ? "today" : "tomorrow"}`;
+}
+
+// Dismissed alerts stay hidden until the tab is closed
+const alertKey = (d, a) => `${d.latitude},${d.longitude}|${a.type}|${a.from}`;
+function readDismissed() {
+  try { return JSON.parse(sessionStorage.getItem("dismissedAlerts")) || []; } catch { return []; }
+}
+
+function renderAlerts(d) {
+  const dismissed = readDismissed();
+  const list = (d.alerts || []).filter((a) => ALERT_INFO[a.type] && !dismissed.includes(alertKey(d, a)));
+  const box = $("alerts");
+  box.hidden = list.length === 0;
+  box.innerHTML = list.map((a) => `
+    <div class="alert alert-${a.level}">
+      <span class="alert-icon" aria-hidden="true">${ALERT_INFO[a.type].icon()}</span>
+      <div class="alert-text">
+        <strong>${esc(a.title)}</strong><span class="alert-when">${alertWhen(a.from, d)}</span>
+        <small>${ALERT_INFO[a.type].text(a.peak)}</small>
+      </div>
+      <button type="button" class="alert-close" data-dismiss="${esc(alertKey(d, a))}" aria-label="Dismiss: ${esc(a.title)}">${Icons.ui("close")}</button>
+    </div>`).join("");
+}
+
+$("alerts").addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-dismiss]");
+  if (!btn) return;
+  sessionStorage.setItem("dismissedAlerts", JSON.stringify([...readDismissed(), btn.dataset.dismiss]));
+  renderAlerts(state.data);
+});
+
+// ---------- Home: forecast pills ----------
+function renderPills(d) {
+  $("panel-hourly").innerHTML = d.hourly
+    .map((h, i) => `
+      <div class="pill ${i === 0 ? "now" : ""}">
+        <span class="pill-time">${i === 0 ? "Now" : clock(h.time).toUpperCase()}</span>
+        <span class="pill-icon">${iconFor(h.code, h.isDay !== false)}</span>
+        <span class="pill-chance">${h.rainChance >= 20 ? h.rainChance + "%" : ""}</span>
+        <span class="pill-temp">${deg(h.temp)}</span>
+      </div>`)
+    .join("");
+
+  $("panel-weekly").innerHTML = d.forecast
+    .map((f, i) => `
+      <div class="pill ${i === 0 ? "now" : ""}">
+        <span class="pill-time">${i === 0 ? "Today" : weekday(f.date)}</span>
+        <span class="pill-icon">${iconFor(f.code)}</span>
+        <span class="pill-chance"></span>
+        <span class="pill-temp">${deg(f.max)}<small>${deg(f.min)}</small></span>
+      </div>`)
+    .join("");
+}
+
+function selectTab(name) {
+  for (const t of ["hourly", "weekly"]) {
+    const on = t === name;
+    $(`tab-${t}`).setAttribute("aria-selected", String(on));
+    $(`tab-${t}`).tabIndex = on ? 0 : -1;
+    $(`panel-${t}`).hidden = !on;
+  }
+}
+$("tab-hourly").addEventListener("click", () => selectTab("hourly"));
+$("tab-weekly").addEventListener("click", () => selectTab("weekly"));
+$("tab-weekly").parentElement.addEventListener("keydown", (e) => {   // arrow keys switch tabs
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const next = $("tab-hourly").getAttribute("aria-selected") === "true" ? "weekly" : "hourly";
+  selectTab(next);
+  $(`tab-${next}`).focus();
+});
+
+// ---------- Home: detail tiles ----------
+const AQI_LEVELS = [
+  [50, "Good"], [100, "Moderate"], [150, "Unhealthy for sensitive groups"],
+  [200, "Unhealthy"], [300, "Very unhealthy"], [Infinity, "Hazardous"],
+];
+const UV_LEVELS = [[3, "Low"], [6, "Moderate"], [8, "High"], [11, "Very high"], [Infinity, "Extreme"]];
+const levelFor = (table, v) => table.find(([max]) => v < max || max === Infinity)[1];
+const COMPASS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+const compassFor = (degrees) => COMPASS[Math.round(degrees / 45) % 8];
+
+// Colour scale bar with a marker at fraction 0..1
+const scaleBar = (cls, fraction) =>
+  `<div class="scale ${cls}"><i style="left:${(Math.min(1, Math.max(0, fraction)) * 100).toFixed(1)}%"></i></div>`;
+
+// Minutes since midnight in the city's own timezone
+function cityMinutes(tz) {
+  const [h, m] = new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .format(new Date()).split(":").map(Number);
+  return h * 60 + m;
+}
+const isoMinutes = (iso) => parseInt(iso.slice(11, 13), 10) * 60 + parseInt(iso.slice(14, 16), 10);
+
+// Daylight arc: the sun dot sits at the share of daylight that has passed
+function sunArc(progress) {
+  const p = Math.min(1, Math.max(0, progress));
+  const a = Math.PI * (1 - p);
+  const x = 50 + 40 * Math.cos(a), y = 46 - 36 * Math.sin(a);
+  return `<svg class="sun-arc" viewBox="0 0 100 52" aria-hidden="true">
+      <line class="arc-horizon" x1="4" y1="46" x2="96" y2="46"/>
+      <path class="arc-path" d="M10 46 A40 36 0 0 1 90 46"/>
+      ${progress > 0 && progress < 1 ? `<circle class="arc-sun" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5"/>` : ""}
+    </svg>`;
+}
+
+// Compass with an arrow pointing where the wind blows to (it comes FROM windDirection)
+function compass(direction, speedText) {
+  return `<div class="compass" aria-hidden="true">
+      <span class="c-n">N</span><span class="c-e">E</span><span class="c-s">S</span><span class="c-w">W</span>
+      <svg viewBox="0 0 100 100"><g transform="rotate(${(direction + 180) % 360} 50 50)">
+        <line x1="50" y1="90" x2="50" y2="12"/><path d="M41 22 50 10 59 22"/><circle cx="50" cy="90" r="3"/></g></svg>
+      <strong>${speedText}</strong>
+    </div>`;
+}
+
+function renderTiles(d) {
+  const c = d.current;
+  const tile = (icon, label, body, cls = "") =>
+    `<div class="card tile ${cls}"><div class="tile-head"><span data-icon="${icon}"></span>${label}</div>${body}</div>`;
+
+  const air = d.air
+    ? `<div class="tile-value">${d.air.aqi} <span class="tile-level">${levelFor(AQI_LEVELS, d.air.aqi)}</span></div>
+       ${scaleBar("scale-aqi", d.air.aqi / 300)}
+       <div class="tile-sub">PM2.5: ${Math.round(d.air.pm25)} µg/m³ · US AQI</div>`
+    : `<div class="tile-value muted">Not available</div><div class="tile-sub">Air quality data could not be loaded.</div>`;
+
+  const uvPeak = Math.max(...d.chart.uv.slice(0, 24));
+  const uv = `<div class="tile-value">${Math.round(c.uv)}</div>
+    <div class="tile-level">${levelFor(UV_LEVELS, c.uv)}</div>
+    ${scaleBar("scale-uv", c.uv / 11)}
+    <div class="tile-sub">Peak today: ${Math.round(uvPeak)} (${levelFor(UV_LEVELS, uvPeak).toLowerCase()})</div>`;
+
+  // Sunrise before dawn, sunset during the day, tomorrow's sunrise (approx.) after dusk
+  const now = cityMinutes(d.timezone), rise = isoMinutes(d.sun.sunrise), set = isoMinutes(d.sun.sunset);
+  const daytime = now >= rise && now < set;
+  const sun = `<div class="tile-value">${clock(daytime ? d.sun.sunset : d.sun.sunrise, true).toUpperCase()}</div>
+    ${sunArc((now - rise) / (set - rise))}
+    <div class="tile-sub">${daytime ? "Sunrise" : "Sunset"}: ${clock(daytime ? d.sun.sunrise : d.sun.sunset, true).toUpperCase()}</div>`;
+
+  const w = wind(c.windSpeed);
+  const windBody = `${compass(c.windDirection ?? 0, `${w.value}<small>${w.unit}</small>`)}
+    <div class="tile-sub">From the ${compassFor(c.windDirection ?? 0)}</div>`;
+
+  const rainBody = `<div class="tile-value">${c.rain ?? 0} mm</div>
+    <div class="tile-level">in the last hour</div>
+    <div class="tile-sub">${(d.rainNext24h ?? 0).toFixed(1)} mm expected in the next 24 h</div>`;
+
+  const diff = c.feelsLike - c.temperature;
+  const feels = `<div class="tile-value">${deg(c.feelsLike)}</div>
+    <div class="tile-sub">${diff > 1.5 ? "Humidity makes it feel warmer." : diff < -1.5 ? "Wind makes it feel cooler." : "Similar to the actual temperature."}</div>`;
+
+  const humid = `<div class="tile-value">${c.humidity}%</div>
+    <div class="tile-sub">${c.humidity < 30 ? "Dry air." : c.humidity <= 60 ? "Comfortable." : "Humid — the air feels sticky."}</div>`;
+
+  const pressure = `<div class="tile-value">${Math.round(c.pressure)} <small>hPa</small></div>
+    <div class="tile-sub">${c.pressure < 1005 ? "Low — unsettled weather is likely." : c.pressure > 1022 ? "High — usually settled weather." : "Normal."}</div>`;
+
+  $("tiles").innerHTML =
+    tile("air", "Air quality", air, "tile-wide") +
+    tile("uv", "UV index", uv) +
+    tile("sunrise", daytime ? "Sunset" : "Sunrise", sun) +
+    tile("wind", "Wind", windBody) +
+    tile("rain", "Rainfall", rainBody) +
+    tile("feels", "Feels like", feels) +
+    tile("humidity", "Humidity", humid) +
+    tile("pressure", "Pressure", pressure);
+  $("tiles").querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = Icons.ui(el.dataset.icon); });
+}
+
+// Saved cities as large cards on the home page; same data as the dashboard row
+function renderHomeCities() {
+  const hint = $("home-cities-hint");
+  if (!state.saved.length) {
+    $("home-cities").innerHTML = `<p class="empty-note">No saved cities yet. Open a city and press <strong>☆ Save</strong> to pin it here.</p>`;
+    hint.textContent = "";
+    return;
+  }
+  hint.textContent = `${state.saved.length} saved`;
+  $("home-cities").innerHTML = state.saved
+    .map((c, i) => {
+      const w = c.weather;
+      return `
+      <button type="button" class="card city-card" data-open="${i}">
+        <span class="cc-icon">${w ? iconFor(w.code, w.isDay) : Icons.pin()}</span>
+        <span class="cc-text">
+          <strong>${esc(c.name)}</strong>
+          <small>${esc(c.country)}</small>
+        </span>
+        <span class="cc-temp">${w ? `${toUnit(w.temperature)}°` : "–"}</span>
+      </button>`;
+    })
+    .join("");
+}
+
+const POPULAR = [
+  ["London", "United Kingdom", 51.5072, -0.1276], ["New York", "United States", 40.7128, -74.006],
+  ["Tokyo", "Japan", 35.6762, 139.6503], ["Paris", "France", 48.8566, 2.3522],
+  ["Dubai", "United Arab Emirates", 25.2048, 55.2708], ["Singapore", "Singapore", 1.3521, 103.8198],
+  ["Sydney", "Australia", -33.8688, 151.2093], ["Mumbai", "India", 19.076, 72.8777],
+];
+$("popular").innerHTML = POPULAR
+  .map(([name, country], i) => `<button type="button" class="pop-chip" data-popular="${i}">${name}<small>${country}</small></button>`)
+  .join("");
+$("popular").addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-popular]");
+  if (!chip) return;
+  const [name, country, lat, lon] = POPULAR[Number(chip.dataset.popular)];
+  openCity(name, { lat, lon, country });
+});
+$("home-cities").addEventListener("click", (e) => {
+  const card = e.target.closest("[data-open]");
+  if (!card) return;
+  const c = state.saved[Number(card.dataset.open)];
+  openCity(c.name, { lat: c.latitude, lon: c.longitude, country: c.country });
+});
+
+// ---------- Live clock ----------
+// The formatter is built once per timezone, since updateClock runs every second
+function setupClock(d) {
+  state.clockFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: d.timezone,
+    hourCycle: "h23",              // 24-hour; am/pm is formatted manually
+    weekday: "long", day: "numeric", month: "long",
+    hour: "numeric", minute: "2-digit", second: "2-digit",
+    timeZoneName: "longOffset",    // e.g. "GMT+05:30", parsed below for the UTC offset
+  });
+  $("clock-tz").textContent = d.timezone.replace(/_/g, " ");
+  updateClock();
+}
+
+// Called every second
+function updateClock() {
+  const d = state.data;
+  if (!d || !state.clockFmt) return;
+
+  const p = {};
+  state.clockFmt.formatToParts(new Date()).forEach((part) => (p[part.type] = part.value));
+
+  const h24 = parseInt(p.hour, 10) % 24;
+  $("clock-hm").textContent = `${h24 % 12 || 12}:${p.minute}`;
+  $("clock-sec").textContent = p.second;
+  $("clock-ampm").textContent = h24 < 12 ? "AM" : "PM";
+  $("clock-date").textContent = `${p.weekday}, ${p.day} ${p.month}`;
+
+  // Day/night from the city's local time vs. today's sunrise and sunset
+  const toMin = (iso) => parseInt(iso.slice(11, 13), 10) * 60 + parseInt(iso.slice(14, 16), 10);
+  const nowMin = h24 * 60 + parseInt(p.minute, 10);
+  const isDay = nowMin >= toMin(d.sun.sunrise) && nowMin < toMin(d.sun.sunset);
+  // Only redraw the icon when day/night flips
+  const dayNight = isDay ? "day" : "night";
+  if ($("clock-icon").dataset.state !== dayNight) {
+    $("clock-icon").dataset.state = dayNight;
+    $("clock-icon").innerHTML = isDay ? Icons.sun() : Icons.moon();
+  }
+
+  // City offset relative to the viewer: "GMT+05:30" -> +330 minutes
+  const m = /GMT([+-])(\d{1,2})(?::(\d{2}))?/.exec(p.timeZoneName);
+  const cityOffset = m ? (m[1] === "-" ? -1 : 1) * (parseInt(m[2], 10) * 60 + parseInt(m[3] || "0", 10)) : 0;
+  const diff = cityOffset - -new Date().getTimezoneOffset();
+  const sign = cityOffset < 0 ? "-" : "+";
+  const abs = Math.abs(cityOffset);
+  const utc = `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+  const gap = Math.abs(diff);
+  const gapText = diff === 0
+    ? "Same time as you"
+    : `${Math.floor(gap / 60)}h${gap % 60 ? " " + (gap % 60) + "m" : ""} ${diff > 0 ? "ahead of" : "behind"} you`;
+  $("clock-diff").textContent = `${utc} · ${gapText}`;
+}
+
+function renderForecast(d) {
+  $("forecast-list").innerHTML = d.forecast
+    .slice(0, state.days)
+    .map((f, i) => {
+      const date = new Date(f.date + "T00:00:00");
+      const dayMonth = date.toLocaleDateString("en-GB", { day: "numeric", month: "short" });   // "19 Dec"
+      return `
+      <div class="f-row">
+        <div class="f-icon">${iconFor(f.code)}</div>
+        <div class="f-temp">${temp(f.max)}<small>/ ${temp(f.min)}</small></div>
+        <div class="f-date"><strong>${dayMonth}</strong>${i === 0 ? "Today" : weekday(f.date)}</div>
+      </div>`;
+    })
+    .join("");
+}
+
+function renderSun(d) {
+  $("sunrise").textContent = clock(d.sun.sunrise, true);
+  $("sunset").textContent = clock(d.sun.sunset, true);
+  const mins =
+    (parseInt(d.sun.sunset.slice(11, 13)) * 60 + parseInt(d.sun.sunset.slice(14, 16))) -
+    (parseInt(d.sun.sunrise.slice(11, 13)) * 60 + parseInt(d.sun.sunrise.slice(14, 16)));
+  $("sun-note").textContent = `Daylight today: ${Math.floor(mins / 60)}h ${mins % 60}m`;
+}
+
+// ---------- Chart (hand-drawn SVG) ----------
+const METRICS = {
+  humidity: { key: "humidity", unit: "%",    min: 0,    max: 100 },
+  uv:       { key: "uv",       unit: "",     min: 0,    max: null },
+  rain:     { key: "rain",     unit: " mm",  min: 0,    max: null },
+  pressure: { key: "pressure", unit: " hPa", min: null, max: null },
+};
+
+function drawChart() {
+  const d = state.data;
+  if (!d) return;
+  const cfg = METRICS[state.metric];
+  const values = d.chart[cfg.key];
+  const times = d.chart.time;
+  const n = values.length;
+
+  const wrap = $("chart-wrap");
+  const W = wrap.clientWidth || 600;
+  const H = wrap.clientHeight || 230; // follows the CSS height so it scales on small screens
+  const pad = { l: 42, r: 10, t: 14, b: 26 };
+  const plotW = W - pad.l - pad.r;
+  const plotH = H - pad.t - pad.b;
+
+  // Y-axis range: fixed bounds from METRICS where set, otherwise derived from the data
+  let min = cfg.min, max = cfg.max;
+  const lo = Math.min(...values), hi = Math.max(...values);
+  if (min === null) min = Math.floor(lo) - 1;
+  if (max === null) max = Math.max(Math.ceil(hi), min + 1);
+
+  const x = (i) => pad.l + (i / (n - 1)) * plotW;
+  const y = (v) => pad.t + (1 - (v - min) / (max - min)) * plotH;
+
+  // Smooth curve: quadratic segments through the midpoints between points
+  let path = `M ${x(0)} ${y(values[0])}`;
+  for (let i = 1; i < n - 1; i++) {
+    const mx = (x(i) + x(i + 1)) / 2, my = (y(values[i]) + y(values[i + 1])) / 2;
+    path += ` Q ${x(i)} ${y(values[i])} ${mx} ${my}`;
+  }
+  path += ` L ${x(n - 1)} ${y(values[n - 1])}`;
+
+  // Grid lines and y-axis labels (5 ticks)
+  let grid = "";
+  for (let t = 0; t <= 4; t++) {
+    const v = min + ((max - min) * t) / 4;
+    const yy = y(v);
+    const label = max - min <= 5 ? v.toFixed(1) : Math.round(v);
+    // Colors come from CSS classes so the chart follows the theme
+    grid += `<line class="chart-grid" x1="${pad.l}" x2="${W - pad.r}" y1="${yy}" y2="${yy}" />
+             <text class="chart-text" x="${pad.l - 8}" y="${yy + 4}" text-anchor="end" font-size="11">${label}</text>`;
+  }
+
+  // One day label per 24 hourly points
+  let days = "";
+  for (let i = 0; i < n; i += 24) {
+    days += `<text class="chart-text" x="${x(i + 12)}" y="${H - 6}" text-anchor="middle" font-size="11">${weekday(times[i])}</text>`;
+  }
+
+  wrap.querySelector("svg")?.remove();
+  wrap.insertAdjacentHTML(
+    "afterbegin",
+    `<svg width="${W}" height="${H}">
+       ${grid}${days}
+       <path class="chart-line" d="${path}" fill="none" stroke-width="2.5" stroke-linecap="round" />
+       <g id="hover" visibility="hidden">
+         <rect class="chart-bar" id="hover-bar" width="22" y="${pad.t}" height="${plotH}" rx="11" />
+         <circle class="chart-dot" id="hover-dot" r="6" stroke-width="3" />
+       </g>
+     </svg>`
+  );
+
+  const avg = values.reduce((a, b) => a + b, 0) / n;
+  $("avg-chip").textContent = `Average ${avg.toFixed(max - min <= 5 ? 1 : 0)}${cfg.unit}`;
+
+  // Hover: snap to the nearest data point
+  const svg = wrap.querySelector("svg");
+  const tip = $("chart-tip");
+  svg.addEventListener("mousemove", (e) => {
+    const rect = svg.getBoundingClientRect();
+    const mouseX = e.clientX - rect.left;
+    const i = Math.max(0, Math.min(n - 1, Math.round(((mouseX - pad.l) / plotW) * (n - 1))));
+    const px = x(i), py = y(values[i]);
+
+    $("hover").setAttribute("visibility", "visible");
+    $("hover-bar").setAttribute("x", px - 11);
+    $("hover-dot").setAttribute("cx", px);
+    $("hover-dot").setAttribute("cy", py);
+
+    tip.hidden = false;
+    tip.style.left = px + "px";
+    tip.style.top = py + "px";
+    const shown = max - min <= 5 ? values[i].toFixed(1) : Math.round(values[i]);
+    tip.textContent = `${weekday(times[i])} ${clock(times[i])} · ${shown}${cfg.unit}`;
+  });
+  svg.addEventListener("mouseleave", () => {
+    $("hover").setAttribute("visibility", "hidden");
+    tip.hidden = true;
+  });
+}
+
+// Renders the whole dashboard from state.data
+function render() {
+  const d = state.data;
+  if (!d) return;
+  renderCurrent(d);
+  renderLocation(d);
+  renderHome(d);
+  renderAlerts(d);
+  if (state.clockZone !== d.timezone) {   // rebuild the formatter only when the timezone changes
+    state.clockZone = d.timezone;
+    setupClock(d);
+  } else {
+    updateClock();
+  }
+  renderForecast(d);
+  renderSun(d);
+  renderSaved();   // also syncs the Save button state
+  renderHomeCitySetting();
+  drawChart();
+  window.WeatherBackground?.setWeather(d.current.code, d.current.isDay);
+  $("dashboard").hidden = false;
+  window.WeatherMap?.update(d);   // after unhiding the dashboard so the mini map can measure its container
+}
+
+// ---------- API ----------
+// The optional place carries exact coordinates from a suggestion or map pick,
+// so that e.g. "London, Canada" is not resolved to "London, UK".
+// place.mine marks the visitor's own location.
+// Options: note = text above the placeholders; quiet = background refresh with no loading message.
+// Only the newest request counts: a slow answer for an earlier city is ignored.
+let loadSeq = 0;
+async function loadCity(city, place, { note, quiet = false } = {}) {
+  const myLoad = ++loadSeq;
+  const outdated = () => myLoad !== loadSeq;
+  state.loading = true;
+  // A new city shows placeholders on the home page; refreshing the same city keeps the old numbers
+  const d = state.data;
+  const switching = !d || !place || place.lat !== d.latitude || place.lon !== d.longitude;
+  if (switching) renderHomeSkeleton(note);
+  if (!quiet) $("dashboard").classList.add("loading");
+  if (quiet || (switching && document.body.dataset.view === "home")) hideMessage();   // placeholders say it already
+  else showMessage("Loading...");
+
+  let url = `/api/weather?city=${encodeURIComponent(city)}`;
+  if (place) {
+    url += `&lat=${place.lat}&lon=${place.lon}&country=${encodeURIComponent(place.country || "")}`;
+  }
+
+  const failed = (text) => {
+    if (quiet && state.data) return;   // a failed background refresh keeps the current numbers
+    showMessage(text, true);
+    if (state.data) {   // put back the city that was on screen
+      renderHome(state.data);
+      renderAlerts(state.data);
+    }
+    else renderHomeError(text);
+  };
+
+  try {
+    const response = await fetch(url);
+    const data = await response.json();
+    if (outdated()) return;
+
+    if (!response.ok) {
+      failed(data.error);
+      return;
+    }
+
+    hideMessage();
+    data.mine = Boolean(place?.mine);
+    state.data = data;
+    state.hour = 0;
+    // Restore this exact place on the next visit
+    localStorage.setItem("lastPlace", JSON.stringify({
+      city: data.city, lat: data.latitude, lon: data.longitude, country: data.country, mine: data.mine,
+    }));
+    render();
+  } catch (err) {
+    if (!outdated()) failed(navigator.onLine ? "Cannot reach the server. Is it running?" : "You are offline, and this city has not been opened on this device before.");
+  } finally {
+    if (!outdated()) {
+      state.loading = false;
+      $("dashboard").classList.remove("loading");
+    }
+  }
+}
+
+// User-initiated city change: show the dashboard, then load
+function openCity(city, place) {
+  state.userPicked = true;
+  go("dashboard");
+  loadCity(city, place);
+}
+
+// ---------- My location ----------
+// Browsers only share location with secure pages (https or localhost), so a phone
+// opening http://192.168.x.x falls back to search.
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation || !window.isSecureContext) return reject({ code: "unsupported" });
+    navigator.geolocation.getCurrentPosition(resolve, reject, { timeout: 10000, maximumAge: 10 * 60 * 1000 });
+  });
+}
+
+// Coordinates -> { city, lat, lon, country } named after the nearest known city
+async function placeFor(position) {
+  const lat = Number(position.coords.latitude.toFixed(4));
+  const lon = Number(position.coords.longitude.toFixed(4));
+  const p = await (await fetch(`/api/map/place?lat=${lat}&lon=${lon}`)).json();
+  return { city: p.name, lat, lon, country: p.country, mine: true };
+}
+
+const LOCATION_ERRORS = {
+  1: "Location access is blocked. Allow it in your browser's site settings, then try again.",
+  2: "Your location is not available right now. Search for your city instead.",
+  3: "Finding your location took too long. Try again.",
+  unsupported: "Location only works on a secure page (https or localhost). Search for your city instead.",
+};
+
+async function useMyLocation() {
+  const btn = $("locate-btn");
+  btn.classList.add("busy");
+  btn.disabled = true;
+  try {
+    const place = await placeFor(await getPosition());
+    state.userPicked = true;
+    go("home");
+    await loadCity(place.city, place, { note: "Your location" });
+  } catch (err) {
+    showMessage(LOCATION_ERRORS[err?.code] || "Could not find your location.", true);
+  } finally {
+    btn.classList.remove("busy");
+    btn.disabled = false;
+  }
+}
+$("locate-btn").addEventListener("click", useMyLocation);
+
+// First visit: ask for the visitor's location. The permission prompt can stay open as long as the
+// visitor ignores it, so Chennai loads after a few seconds; if location is allowed later it still
+// replaces Chennai, unless the visitor has picked a city by then.
+function firstVisit() {
+  renderHomeSkeleton("Finding your location…");
+  let fellBack = false;
+  const fallback = () => {
+    if (fellBack || state.userPicked) return;
+    fellBack = true;
+    loadCity("Chennai");
+  };
+  const timer = setTimeout(fallback, 6000);
+  getPosition()
+    .then(placeFor)
+    .then((place) => {
+      clearTimeout(timer);
+      if (!state.userPicked) loadCity(place.city, place, { note: "Your location" });
+    })
+    .catch(() => {
+      clearTimeout(timer);
+      fallback();
+    });
+}
+
+// ---------- Search autocomplete ----------
+const input = $("city-input");
+const list = $("suggestions");
+let suggestions = [];
+let activeIndex = -1;   // keyboard-highlighted item, -1 = none
+let latestRequest = 0;  // sequence number used to discard stale responses
+let debounceTimer;
+
+// HTML-escapes external text such as city names
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function closeList() {
+  list.hidden = true;
+  activeIndex = -1;
+  input.setAttribute("aria-expanded", "false");
+}
+
+function renderList(query) {
+  if (suggestions.length === 0) {
+    list.innerHTML = `<li class="empty">No cities found</li>`;
+  } else {
+    const n = query.length;
+    list.innerHTML = suggestions
+      .map((s, i) => {
+        // Bold the typed prefix
+        const match = s.name.toLowerCase().startsWith(query.toLowerCase());
+        const title = match ? `<b>${esc(s.name.slice(0, n))}</b>${esc(s.name.slice(n))}` : esc(s.name);
+        const sub = [s.region, s.country].filter(Boolean).join(", ");
+        return `<li role="option" data-index="${i}" class="${i === activeIndex ? "active" : ""}">
+                  <span>${title}</span><small>${esc(sub)}</small>
+                </li>`;
+      })
+      .join("");
+  }
+  list.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+}
+
+async function fetchSuggestions() {
+  const q = input.value.trim();
+  if (!q) {
+    suggestions = [];
+    closeList();
+    return;
+  }
+  const myRequest = ++latestRequest;
+  try {
+    const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+    if (myRequest !== latestRequest) return;   // a newer request has been issued since
+    suggestions = data;
+    activeIndex = -1;
+    renderList(q);
+  } catch (err) {
+    closeList();
+  }
+}
+
+function pickSuggestion(s) {
+  input.value = s.name;
+  suggestions = [];
+  closeList();
+  openCity(s.name, { lat: s.latitude, lon: s.longitude, country: s.country });
+}
+
+// Debounce: query 150 ms after the last keystroke
+input.addEventListener("input", () => {
+  clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(fetchSuggestions, 150);
+});
+
+input.addEventListener("focus", () => {
+  if (input.value.trim() && suggestions.length) renderList(input.value.trim());
+});
+
+input.addEventListener("keydown", (e) => {
+  if (list.hidden || suggestions.length === 0) return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const step = e.key === "ArrowDown" ? 1 : -1;
+    activeIndex = (activeIndex + step + suggestions.length) % suggestions.length;
+    renderList(input.value.trim());
+    list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+  } else if (e.key === "Enter" && activeIndex >= 0) {
+    e.preventDefault();
+    pickSuggestion(suggestions[activeIndex]);
+  } else if (e.key === "Escape") {
+    closeList();
+  }
+});
+
+// mousedown fires before the input blurs, so the selection is not lost
+list.addEventListener("mousedown", (e) => {
+  const li = e.target.closest("li[data-index]");
+  if (!li) return;
+  e.preventDefault();
+  pickSuggestion(suggestions[Number(li.dataset.index)]);
+});
+
+document.addEventListener("click", (e) => {
+  if (!$("search-form").contains(e.target)) closeList();
+});
+
+// ---------- Saved cities (kept in this browser) ----------
+// Each visitor has their own list in localStorage; the server only supplies the weather.
+const SAVED_KEY = "savedCities";
+const MAX_SAVED = 12;
+state.saved = [];   // [{ name, country, latitude, longitude, weather }]
+
+const toUnit = (c) => Math.round(state.unit === "C" ? c : (c * 9) / 5 + 32);
+const savedKey = (c) => `${c.name}|${c.country}`;
+
+// A city is identified by name + country
+function savedMatch(d) {
+  return d && state.saved.find((c) => c.name === d.city && c.country === d.country);
+}
+
+function readSaved() {
+  try {
+    const list = JSON.parse(localStorage.getItem(SAVED_KEY));
+    if (!Array.isArray(list)) return [];
+    return list
+      .filter((c) => c && typeof c.name === "string" && Number.isFinite(c.latitude) && Number.isFinite(c.longitude))
+      .slice(0, MAX_SAVED);
+  } catch {
+    return [];
+  }
+}
+
+// Only the place is stored; weather is fetched fresh on every load
+function writeSaved() {
+  const places = state.saved.map(({ name, country, latitude, longitude }) => ({ name, country, latitude, longitude }));
+  localStorage.setItem(SAVED_KEY, JSON.stringify(places));
+}
+
+// Shows the list straight away (with any weather already known), then fills in the current weather
+let savedRequest = 0;
+async function loadSaved() {
+  const known = new Map(state.saved.map((c) => [savedKey(c), c.weather]));
+  const list = readSaved().map((c) => ({ ...c, weather: known.get(savedKey(c)) || null }));
+  state.saved = list;
+  renderSaved();
+  if (!list.length) return;
+
+  const myRequest = ++savedRequest;
+  try {
+    const lat = list.map((c) => c.latitude).join(",");
+    const lon = list.map((c) => c.longitude).join(",");
+    const weather = await (await fetch(`/api/cities?lat=${lat}&lon=${lon}`)).json();
+    if (myRequest !== savedRequest || !Array.isArray(weather)) return;
+    list.forEach((c, i) => { c.weather = weather[i] || c.weather; });
+    renderSaved();
+  } catch {
+    // the cards stay, just without weather
+  }
+}
+
+// The same short weather summary /api/cities returns, taken from a full weather response
+const summaryFrom = (d) => ({
+  temperature: d.current.temperature,
+  max: d.forecast[0]?.max,
+  min: d.forecast[0]?.min,
+  code: d.current.code,
+  isDay: d.current.isDay,
+  description: d.current.description,
+  timezone: d.timezone,
+});
+
+function renderSaved() {
+  const current = savedMatch(state.data);
+
+  $("saved-list").innerHTML = state.saved
+    .map((c, i) => {
+      const w = c.weather;
+      const isCurrent = current === c;
+      return `
+      <div class="saved-card ${isCurrent ? "current" : ""}">
+        <button type="button" class="sc-remove" data-remove="${i}" aria-label="Remove ${esc(c.name)}">×</button>
+        <button type="button" class="sc-open" data-open="${i}">
+          <span class="sc-icon">${w ? iconFor(w.code, w.isDay) : Icons.pin()}</span>
+          <span class="sc-name">${esc(c.name)}</span>
+          <span class="sc-country">${esc(c.country)}</span>
+          <span class="sc-temp">${w ? `${toUnit(w.temperature)}°<small>/${toUnit(w.min)}°</small>` : "–"}</span>
+          ${w ? `<span class="sc-time" data-tz="${esc(w.timezone)}"></span>` : ""}
+        </button>
+      </div>`;
+    })
+    .join("");
+
+  // The "+" card hint and the Save button reflect the city on screen
+  const d = state.data;
+  if (d && !current) $("saved-hint").textContent = `Save ${d.city}`;
+  else $("saved-hint").textContent = state.saved.length ? "Search a city, then save it" : "Save cities to see them here.";
+
+  const btn = $("save-btn");
+  btn.textContent = current ? "★ Saved" : "☆ Save";
+  btn.classList.toggle("saved", Boolean(current));
+  btn.title = current ? "Remove from saved cities" : "Save this city";
+
+  renderHomeCities();
+  tickSavedClocks();
+}
+
+// Saves the current city, or removes it if already saved
+function toggleSave() {
+  const d = state.data;
+  if (!d) return;
+  const existing = savedMatch(d);
+  if (existing) {
+    state.saved = state.saved.filter((c) => c !== existing);
+  } else if (state.saved.length >= MAX_SAVED) {
+    showMessage(`You can save up to ${MAX_SAVED} cities. Remove one first.`, true);
+    return;
+  } else {
+    state.saved.push({ name: d.city, country: d.country, latitude: d.latitude, longitude: d.longitude, weather: summaryFrom(d) });
+  }
+  writeSaved();
+  renderSaved();
+}
+
+function removeSaved(index) {
+  state.saved.splice(index, 1);
+  writeSaved();
+  renderSaved();
+}
+
+// Keep other open tabs of the app in step
+window.addEventListener("storage", (e) => { if (e.key === SAVED_KEY) loadSaved(); });
+
+// Local time on each saved card; one cached formatter per timezone
+const savedClockFormats = {};
+function tickSavedClocks() {
+  document.querySelectorAll(".sc-time[data-tz]").forEach((el) => {
+    const tz = el.dataset.tz;
+    try {
+      savedClockFormats[tz] ||= new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" });
+      el.textContent = savedClockFormats[tz].format(new Date());
+    } catch {
+      el.textContent = "";
+    }
+  });
+}
+
+$("save-btn").addEventListener("click", toggleSave);
+
+// "+" card: save the current city, or focus the search box if it is already saved
+$("saved-add").addEventListener("click", () => {
+  if (state.data && !savedMatch(state.data)) toggleSave();
+  else input.focus();
+});
+
+// "×" removes a city; anywhere else on the card opens it
+$("saved-list").addEventListener("click", (e) => {
+  const remove = e.target.closest("[data-remove]");
+  if (remove) {
+    removeSaved(Number(remove.dataset.remove));
+    return;
+  }
+  const open = e.target.closest("[data-open]");
+  if (open) {
+    const c = state.saved[Number(open.dataset.open)];
+    state.userPicked = true;
+    loadCity(c.name, { lat: c.latitude, lon: c.longitude, country: c.country });
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+});
+
+// ---------- Events ----------
+$("search-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  clearTimeout(debounceTimer);
+  latestRequest++;            // invalidate in-flight suggestion requests
+  closeList();
+  const city = input.value.trim();
+  if (city) openCity(city);
+});
+
+// Shared handler for segmented toggles: marks the clicked button active, then calls onPick
+function setupToggle(id, onPick) {
+  $(id).addEventListener("click", (e) => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("active", b === btn));
+    onPick(btn);
+  });
+}
+setupToggle("metric-toggle", (b) => { state.metric = b.dataset.metric; drawChart(); });
+setupToggle("days-toggle", (b) => { state.days = Number(b.dataset.days); renderForecast(state.data); });
+
+// Marks the button whose data-attribute matches value as active, inside each container
+function markActive(ids, attr, value) {
+  for (const id of ids) {
+    $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset[attr] === value));
+  }
+}
+
+// ---------- Units (top bar and settings stay in sync) ----------
+function setUnit(unit) {
+  state.unit = unit;
+  localStorage.setItem("unit", unit);
+  markActive(["unit-toggle", "set-unit"], "unit", unit);
+  render();
+  renderSaved();
+}
+for (const id of ["unit-toggle", "set-unit"]) {
+  $(id).addEventListener("click", (e) => {
+    const btn = e.target.closest("button[data-unit]");
+    if (btn) setUnit(btn.dataset.unit);
+  });
+}
+markActive(["unit-toggle", "set-unit"], "unit", state.unit);
+
+// Reloads the city on screen and the saved cities
+function refreshAll(quiet = false) {
+  const d = state.data;
+  if (d) loadCity(d.city, { lat: d.latitude, lon: d.longitude, country: d.country, mine: d.mine }, { quiet });
+  loadSaved();
+}
+$("nav-refresh").addEventListener("click", () => refreshAll());
+
+// ---------- Auto refresh and "Updated ... ago" ----------
+const REFRESH_MS = 15 * 60 * 1000;
+const ageMs = () => Date.now() - Date.parse(state.data?.updatedAt || 0);
+
+// Every minute, and when the tab comes back into view: refresh if the data is 15+ minutes old.
+// Hidden tabs and loads already in progress are left alone.
+function refreshIfStale() {
+  if (!state.data || state.loading || document.hidden || !navigator.onLine) return;
+  if (ageMs() >= REFRESH_MS) refreshAll(true);
+}
+setInterval(refreshIfStale, 60 * 1000);
+document.addEventListener("visibilitychange", refreshIfStale);
+window.addEventListener("online", () => { updateFreshness(); refreshIfStale(); });
+window.addEventListener("offline", updateFreshness);
+
+function updateFreshness() {
+  const el = $("hero-updated");
+  const d = state.data;
+  if (!d?.updatedAt || $("view-home").hasAttribute("aria-busy")) { el.textContent = ""; return; }
+  const mins = Math.floor(ageMs() / 60000);
+  const when = mins < 1 ? "just now"
+    : mins < 60 ? `${mins} min ago`
+    : `at ${new Date(d.updatedAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+  const offline = !navigator.onLine;
+  el.classList.toggle("offline", offline);
+  el.textContent = offline ? `Offline · showing weather saved ${when}` : `Updated ${when}`;
+}
+
+// ---------- Settings ----------
+function updateAnimSwitch() {
+  const on = Boolean(window.WeatherBackground?.isEnabled());
+  $("set-anim").setAttribute("aria-checked", String(on));
+}
+$("set-anim").addEventListener("click", () => {
+  window.WeatherBackground?.setEnabled(!window.WeatherBackground.isEnabled());
+  updateAnimSwitch();
+});
+updateAnimSwitch();
+
+$("set-theme").addEventListener("click", (e) => {
+  const btn = e.target.closest("button[data-theme-option]");
+  if (btn && btn.dataset.themeOption !== document.documentElement.dataset.theme) {
+    applyTheme(btn.dataset.themeOption, true);
+  }
+});
+
+// Home city: opened on start-up instead of the last viewed city
+function readHomeCity() {
+  try { return JSON.parse(localStorage.getItem("homeCity")); } catch { return null; }
+}
+function renderHomeCitySetting() {
+  const home = readHomeCity();
+  $("home-city-desc").textContent = home
+    ? `Opens ${home.city}${home.country ? ", " + home.country : ""} on start-up`
+    : "Opens the last city you viewed";
+  $("clear-home-city").hidden = !home;
+  const d = state.data;
+  const isHome = Boolean(d && home && home.lat === d.latitude && home.lon === d.longitude);
+  $("set-home-city").textContent = isHome ? "✓ Home city" : d ? `Use ${d.city}` : "Use current city";
+  $("set-home-city").disabled = !d || isHome;
+}
+$("set-home-city").addEventListener("click", () => {
+  const d = state.data;
+  if (!d) return;
+  localStorage.setItem("homeCity", JSON.stringify({ city: d.city, lat: d.latitude, lon: d.longitude, country: d.country }));
+  renderHomeCitySetting();
+});
+$("clear-home-city").addEventListener("click", () => {
+  localStorage.removeItem("homeCity");
+  renderHomeCitySetting();
+});
+
+// ---------- Sidebar menu ----------
+// Hover and keyboard focus are handled in CSS; the button adds a tap/click toggle for touch screens.
+const sidebar = $("sidebar");
+function setMenuOpen(open) {
+  sidebar.classList.toggle("open", open);
+  $("menu-btn").setAttribute("aria-expanded", String(open));
+}
+$("menu-btn").addEventListener("click", () => setMenuOpen(!sidebar.classList.contains("open")));
+sidebar.addEventListener("mouseleave", () => setMenuOpen(false));
+$("sidebar-menu").addEventListener("click", (e) => { if (e.target.closest(".nav-btn")) setMenuOpen(false); });
+document.addEventListener("click", (e) => { if (!sidebar.contains(e.target)) setMenuOpen(false); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenuOpen(false); });
+
+// ---------- Router ----------
+const VIEWS = ["home", "dashboard", "map", "settings"];
+const go = (view) => { location.hash = `#/${view}`; };
+
+function route() {
+  const name = location.hash.replace(/^#\/?/, "");
+  const view = VIEWS.includes(name) ? name : "home";
+  for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
+  document.querySelectorAll(".nav-btn[data-view]").forEach((a) => {
+    const active = a.dataset.view === view;
+    a.classList.toggle("active", active);
+    if (active) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  });
+  document.body.dataset.view = view;
+  if (view === "map") window.WeatherMap?.show();
+  if (view === "settings") renderHomeCitySetting();
+  window.scrollTo(0, 0);
+}
+window.addEventListener("hashchange", route);
+
+document.querySelectorAll("[data-icon]").forEach((el) => { el.innerHTML = Icons.ui(el.dataset.icon); });
+
+// Redraw the chart when its container resizes (window, layout, forecast toggle)
+let chartSize = "";
+new ResizeObserver(([entry]) => {
+  const { width, height } = entry.contentRect;
+  const size = `${Math.round(width)}x${Math.round(height)}`;
+  if (size !== chartSize) {   // skip redundant redraws
+    chartSize = size;
+    drawChart();
+  }
+}).observe($("chart-wrap"));
+
+// ---------- Startup ----------
+setInterval(() => {
+  updateClock();
+  tickSavedClocks();
+  updateFreshness();
+}, 1000);
+loadSaved();
+
+// Installable app + offline copies (sw.js). Browsers only allow this on https or localhost.
+if ("serviceWorker" in navigator && window.isSecureContext) {
+  navigator.serviceWorker.register("/sw.js").catch(() => { /* the app still works without it */ });
+}
+
+// ---------- Theme ----------
+// Colors live in style.css; this sets <html data-theme>, persists the choice
+// and notifies the background and maps.
+function applyTheme(theme, animate) {
+  const root = document.documentElement;
+  if (animate) {
+    root.classList.add("theme-switching");           // cross-fade colors instead of switching abruptly
+    setTimeout(() => root.classList.remove("theme-switching"), 450);
+    $("theme-toggle").classList.toggle("spin");
+  }
+  root.dataset.theme = theme;
+  localStorage.setItem("theme", theme);
+
+  const isLight = theme === "light";
+  $("theme-toggle").querySelector(".icon").innerHTML = isLight ? Icons.moon() : Icons.sun();
+  $("theme-toggle").setAttribute("aria-label", isLight ? "Switch to dark theme" : "Switch to light theme");
+  $("theme-toggle").title = isLight ? "Dark theme" : "Light theme";
+  markActive(["set-theme"], "themeOption", theme);
+
+  window.WeatherBackground?.setTheme(theme);
+  window.WeatherMap?.setTheme(theme);
+}
+
+$("theme-toggle").addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light", true);
+});
+applyTheme(document.documentElement.dataset.theme || "dark", false);
+
+window.WeatherMap?.onPick((name, place) => openCity(name, place));
+
+// Seasonal greeting from WeatherBackground, falling back to "Hello!"
+$("greeting").textContent = window.WeatherBackground?.getSeason()?.greeting || "Hello!";
+
+$("today").textContent = new Date().toLocaleDateString("en-GB", {
+  weekday: "short", day: "numeric", month: "long", year: "numeric",
+});
+route();
+
+// Start with the home city, else the last viewed place, else the visitor's location (or Chennai)
+let startPlace = readHomeCity();
+try { startPlace ||= JSON.parse(localStorage.getItem("lastPlace")); } catch { startPlace = null; }
+if (startPlace && startPlace.city) loadCity(startPlace.city, startPlace);
+else firstVisit();

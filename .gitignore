@@ -1,0 +1,14 @@
+# Installed packages (recreate with: npm install)
+node_modules/
+
+# Old saved-cities database from earlier versions (no longer used)
+data/weather.db
+data/weather.db-journal
+
+# Logs and system files
+*.log
+.DS_Store
+Thumbs.db
+
+# Secrets (if you ever add API keys)
+.env

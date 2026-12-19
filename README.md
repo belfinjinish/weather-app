@@ -1,0 +1,77 @@
+# Weather App
+
+A full-stack weather dashboard: search any city, see current weather, the next 12 hours, a 7-day chart, a 10-day forecast, the city's live local time, weather alerts, rain for the next 2 hours, and save favourite cities. On the first visit it asks for your location (or opens Chennai). It can be installed as an app, works offline with the last weather it loaded, and refreshes itself every 15 minutes.
+
+Pages (hash routes, so links and the Back button work):
+
+| Route | Page |
+|---|---|
+| `#/home` | Home: current city at a glance, alerts, next 2 hours of rain, saved cities, popular cities |
+| `#/dashboard` | Full dashboard for the selected city |
+| `#/map` | World map: pick a major city or any point |
+| `#/settings` | Theme, units, animated background, home city |
+
+- **Frontend:** HTML, CSS, JavaScript (`public/`)
+- **Backend:** Node.js + Express (`server/`)
+- **Storage:** saved cities and settings are kept in each visitor's browser (`localStorage`)
+- **Weather data:** [Open-Meteo](https://open-meteo.com/) (free, no API key)
+- **City list:** [GeoNames](https://www.geonames.org/) (CC BY 4.0)
+- **Maps:** [Leaflet](https://leafletjs.com/) with Esri's Dark/Light Gray Canvas tiles (attribution shown on the map)
+
+## Run it
+
+Requires Node.js 22.13 or newer.
+
+```bash
+npm install      # first time only
+npm run dev      # restarts automatically when you change a server file
+# or
+npm start        # plain start
+```
+
+Then open http://localhost:3000
+
+## Project structure
+
+```
+WEATHER APP/
+├── server/                 BACKEND (runs in Node.js)
+│   ├── server.js           entry point: sets up Express and connects the routes
+│   ├── routes/
+│   │   ├── weather.js      GET /api/weather   - weather for one city
+│   │   ├── suggest.js      GET /api/suggest   - search-box suggestions
+│   │   ├── cities.js       GET /api/cities    - weather for saved cities
+│   │   └── map.js          GET /api/map/... - world map cities, name a clicked point
+│   └── utils/
+│       ├── weatherCodes.js weather code -> text ("Overcast")
+│       ├── alerts.js       storm/heavy rain/heat/... alerts for the next 24 h
+│       ├── cache.js        remembers answers for a few minutes (faster, fewer API calls)
+│       └── cityData.js     the local city list, distances, nearest city
+├── public/                 FRONTEND (runs in the browser)
+│   ├── index.html          page structure
+│   ├── manifest.webmanifest app name, icons and colours (for installing)
+│   ├── sw.js               service worker: offline copies of the app and weather
+│   ├── icons/              app icons
+│   ├── css/style.css       styling + responsive layout
+│   └── js/
+│       ├── app.js          page router, API calls, rendering, settings
+│       ├── icons.js        weather line icons (SVG)
+│       ├── background.js   animated weather background (canvas)
+│       └── map.js          mini map + world map page (Leaflet)
+├── data/
+│   └── cities.json         ~4000 larger cities for suggestions and naming your location
+├── docs/
+│   └── design.png          the UI design this app follows
+├── package.json            project info, scripts and dependencies
+└── README.md
+```
+
+## API
+
+| Method | Address | What it does |
+|---|---|---|
+| GET | `/api/weather?city=London` | Weather for a city (also accepts `lat`, `lon`, `country`), with `alerts` and `nextRain` |
+| GET | `/api/suggest?q=lo` | Up to 8 city suggestions |
+| GET | `/api/cities?lat=13.08,51.51&lon=80.27,-0.13` | Current weather for saved cities (up to 12) |
+| GET | `/api/map/cities` | Up to 3 major cities per country (world map markers) |
+| GET | `/api/map/place?lat=8.18&lon=77.43` | A name for any point on the map |

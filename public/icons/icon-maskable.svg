@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0" stop-color="#1e282a"/><stop offset="1" stop-color="#0d0e11"/></linearGradient></defs>
+  <rect width="512" height="512"  fill="url(#bg)"/>
+  <g transform="translate(118 124) scale(11.5)" fill="none" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+    <mask id="m"><rect width="24" height="24" fill="#fff"/>
+      <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" transform="translate(3 3.4) scale(0.86)" fill="#000" stroke="#000" stroke-width="3.2"/></mask>
+    <g mask="url(#m)"><g stroke="#ffd27a"><circle cx="8.4" cy="8.2" r="2.9"/><line x1="12.89" y1="8.20" x2="14.34" y2="8.20"/><line x1="11.58" y1="11.38" x2="12.60" y2="12.40"/><line x1="8.40" y1="12.70" x2="8.40" y2="14.14"/><line x1="5.22" y1="11.38" x2="4.20" y2="12.40"/><line x1="3.91" y1="8.20" x2="2.46" y2="8.20"/><line x1="5.22" y1="5.02" x2="4.20" y2="4.00"/><line x1="8.40" y1="3.70" x2="8.40" y2="2.25"/><line x1="11.58" y1="5.02" x2="12.60" y2="4.00"/></g></g>
+    <path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" transform="translate(3 3.4) scale(0.86)" stroke="#cfeaea"/>
+  </g>
+</svg>

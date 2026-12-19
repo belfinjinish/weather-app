@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Weather App</title>
+  <!-- Installable app: name, icons and colours (see manifest.webmanifest and sw.js) -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#0d0e11" />
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <!-- Set the theme before first paint to avoid a flash of the wrong theme -->
+  <script>
+    document.documentElement.dataset.theme = localStorage.getItem("theme") === "light" ? "light" : "dark";
+  </script>
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Animated background (js/background.js) -->
+  <canvas id="weather-bg" aria-hidden="true"></canvas>
+
+  <div class="shell">
+
+    <!-- Collapsed to a menu button on desktop; expands on hover, keyboard focus, or tap -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-panel">
+        <button type="button" class="nav-btn menu-btn" id="menu-btn"
+                aria-label="Menu" aria-expanded="false" aria-controls="sidebar-menu">
+          <span class="nav-icon" data-icon="menu"></span><span class="nav-label">Menu</span>
+        </button>
+        <div class="sidebar-menu" id="sidebar-menu">
+          <nav aria-label="Main">
+            <a class="nav-btn" href="#/home" data-view="home"><span class="nav-icon" data-icon="home"></span><span class="nav-label">Home</span></a>
+            <a class="nav-btn" href="#/dashboard" data-view="dashboard"><span class="nav-icon" data-icon="dashboard"></span><span class="nav-label">Dashboard</span></a>
+            <a class="nav-btn" href="#/map" data-view="map"><span class="nav-icon" data-icon="map"></span><span class="nav-label">World map</span></a>
+            <a class="nav-btn" href="#/settings" data-view="settings"><span class="nav-icon" data-icon="settings"></span><span class="nav-label">Settings</span></a>
+          </nav>
+          <button type="button" class="nav-btn nav-refresh" id="nav-refresh">
+            <span class="nav-icon" data-icon="refresh"></span><span class="nav-label">Refresh</span>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main">
+
+      <header class="topbar">
+        <div class="greeting">
+          <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to light theme">
+            <span class="icon" aria-hidden="true"></span>
+          </button>
+          <div>
+            <small id="greeting">Hello!</small>
+            <h1 id="today"></h1>
+          </div>
+        </div>
+
+        <div class="controls">
+          <form id="search-form" class="search">
+            <span class="search-icon">⌕</span>
+            <input id="city-input" type="text" placeholder="Search city" autocomplete="off" required
+                   role="combobox" aria-expanded="false" aria-controls="suggestions" aria-autocomplete="list" />
+            <ul id="suggestions" class="suggestions" role="listbox" hidden></ul>
+          </form>
+          <button type="button" class="locate-btn" id="locate-btn" aria-label="Use my location" title="Use my location">
+            <span data-icon="locate"></span>
+          </button>
+          <div class="toggle" id="unit-toggle">
+            <button data-unit="C" class="active">C°</button>
+            <button data-unit="F">F°</button>
+          </div>
+        </div>
+      </header>
+
+      <p id="message" class="message" hidden></p>
+
+      <!-- Weather alerts for the next 24 hours (home and dashboard) -->
+      <div id="alerts" class="alerts" role="region" aria-label="Weather alerts" hidden></div>
+
+      <!-- Views are switched by the hash router in app.js (#/home, #/dashboard, #/map, #/settings) -->
+
+      <!-- Home -->
+      <section class="view home" id="view-home" aria-labelledby="hero-city" hidden>
+        <!-- Centred current conditions over the sky -->
+        <div class="hero">
+          <small class="eyebrow" id="hero-greeting"></small>
+          <h2 class="hero-city" id="hero-city">Loading weather…</h2>
+          <div class="hero-temp" id="hero-temp"></div>
+          <div class="hero-desc" id="hero-desc"></div>
+          <div class="hero-range" id="hero-range"></div>
+          <div class="hero-updated" id="hero-updated" aria-live="polite"></div>
+        </div>
+
+        <!-- Forecast sheet: hourly / weekly pills -->
+        <div class="card sheet">
+          <div class="sheet-tabs" role="tablist" aria-label="Forecast">
+            <button type="button" role="tab" id="tab-hourly" aria-selected="true" aria-controls="panel-hourly">Hourly Forecast</button>
+            <button type="button" role="tab" id="tab-weekly" aria-selected="false" aria-controls="panel-weekly" tabindex="-1">Weekly Forecast</button>
+          </div>
+          <div class="pills" id="panel-hourly" role="tabpanel" aria-labelledby="tab-hourly"></div>
+          <div class="pills" id="panel-weekly" role="tabpanel" aria-labelledby="tab-weekly" hidden></div>
+        </div>
+
+        <!-- Rain in 15-minute steps for the next 2 hours -->
+        <div class="card rain-next" id="rain-next" hidden></div>
+
+        <!-- Detail tiles -->
+        <div class="home-section">
+          <div class="section-head">
+            <h2>Today's details</h2>
+            <a href="#/dashboard" class="link">Full dashboard <span data-icon="arrow"></span></a>
+          </div>
+          <div class="tiles" id="tiles"></div>
+        </div>
+
+        <div class="home-section">
+          <div class="section-head">
+            <h2>Your cities</h2>
+            <small class="muted" id="home-cities-hint"></small>
+          </div>
+          <div class="home-cities" id="home-cities"></div>
+        </div>
+
+        <div class="home-section">
+          <div class="section-head"><h2>Popular cities</h2></div>
+          <div class="popular" id="popular"></div>
+        </div>
+      </section>
+
+      <!-- Dashboard: the grid stays hidden until the first weather response -->
+      <section class="view" id="view-dashboard" aria-label="Dashboard" hidden>
+        <div id="dashboard" class="grid" hidden>
+
+          <!-- Current weather and hourly strip -->
+          <section class="card current">
+            <div class="current-top">
+              <div class="big-icon" id="big-icon"></div>
+              <div class="stat place">
+                <div class="value" id="city"></div>
+                <div class="label" id="country"></div>
+              </div>
+              <div class="stat">
+                <div class="value" id="temp"></div>
+                <div class="label">Temperature</div>
+              </div>
+              <div class="stat">
+                <div class="value" id="humidity"></div>
+                <div class="label">Humidity</div>
+              </div>
+              <div class="stat">
+                <div class="value" id="wind"></div>
+                <div class="label">Wind speed</div>
+              </div>
+              <button type="button" class="save-btn" id="save-btn">☆ Save</button>
+            </div>
+            <div class="hourly" id="hourly"></div>
+            <div class="hour-detail" id="hour-detail" aria-live="polite"></div>
+          </section>
+
+          <!-- Location: mini map; opens the world map page -->
+          <section class="card location" id="location-card" role="link" tabindex="0"
+                   aria-label="Open the world map">
+            <div id="mini-map" class="mini-map"></div>
+            <div class="loc-overlay">
+              <div class="pin-box">
+                <div class="pin">📍</div>
+                <div>
+                  <strong id="loc-name"></strong>
+                  <div id="loc-desc" class="muted"></div>
+                  <div id="loc-feels" class="muted"></div>
+                </div>
+              </div>
+              <span class="map-open" aria-hidden="true">⤢</span>
+            </div>
+            <div class="loc-meta">
+              <span>Lat <strong id="loc-lat"></strong></span>
+              <span>Lon <strong id="loc-lon"></strong></span>
+              <span class="map-hint">Click to explore the world map</span>
+            </div>
+          </section>
+
+          <!-- Local time of the selected city -->
+          <section class="card clock">
+            <div class="card-head">
+              <h2>Local time</h2>
+              <span id="clock-icon" class="clock-icon"></span>
+            </div>
+            <div class="clock-time">
+              <span id="clock-hm"></span><span id="clock-sec" class="clock-sec"></span><span id="clock-ampm" class="clock-ampm"></span>
+            </div>
+            <div id="clock-date" class="clock-date"></div>
+            <div class="clock-meta">
+              <span id="clock-tz"></span>
+              <span id="clock-diff"></span>
+            </div>
+          </section>
+
+          <!-- Overview chart -->
+          <section class="card overview">
+            <div class="card-head">
+              <h2>Overview</h2>
+              <div class="toggle small" id="metric-toggle">
+                <button data-metric="humidity" class="active">Humidity</button>
+                <button data-metric="uv">UV index</button>
+                <button data-metric="rain">Rainfall</button>
+                <button data-metric="pressure">Pressure</button>
+              </div>
+            </div>
+            <div class="chip" id="avg-chip"></div>
+            <div class="chart-wrap" id="chart-wrap">
+              <div id="chart-tip" class="tip" hidden></div>
+            </div>
+          </section>
+
+          <!-- Forecast list -->
+          <section class="card forecasts">
+            <div class="card-head">
+              <h2>Forecasts</h2>
+              <div class="toggle small" id="days-toggle">
+                <button data-days="3" class="active">3 days</button>
+                <button data-days="10">10 days</button>
+              </div>
+            </div>
+            <div id="forecast-list" class="forecast-list"></div>
+          </section>
+
+          <!-- Saved cities (kept in this browser; weather from /api/cities) -->
+          <section class="saved" id="saved">
+            <button type="button" class="saved-add" id="saved-add">
+              <span class="plus">+</span>
+              <strong>World forecast</strong>
+              <small id="saved-hint">Save cities to see them here.</small>
+            </button>
+            <div id="saved-list" class="saved-list"></div>
+          </section>
+
+          <!-- Sunrise and sunset -->
+          <section class="card sun">
+            <h2>Sun</h2>
+            <div class="sun-row">
+              <div><span class="muted">Sunrise</span><strong id="sunrise"></strong></div>
+              <div><span class="muted">Sunset</span><strong id="sunset"></strong></div>
+            </div>
+            <p class="sun-note" id="sun-note"></p>
+          </section>
+
+        </div>
+      </section>
+
+      <!-- World map -->
+      <section class="view" id="view-map" aria-labelledby="map-title" hidden>
+        <div class="card map-page">
+          <div class="map-head">
+            <div>
+              <h2 id="map-title">World map</h2>
+              <small class="muted">Click a city, or anywhere on the map, to see its weather</small>
+            </div>
+            <div class="map-legend">
+              <span><i class="dot dot-major"></i>Major cities</span>
+              <span><i class="dot dot-current"></i>Current</span>
+            </div>
+          </div>
+          <div id="world-map" class="world-map"></div>
+        </div>
+      </section>
+
+      <!-- Settings -->
+      <section class="view settings" id="view-settings" aria-labelledby="settings-title" hidden>
+        <h2 class="page-title" id="settings-title">Settings</h2>
+
+        <div class="card setting-group">
+          <h3>Appearance</h3>
+          <div class="setting-row">
+            <div class="setting-text"><strong>Theme</strong><small>Colour scheme for the whole app</small></div>
+            <div class="toggle" id="set-theme">
+              <button type="button" data-theme-option="dark">Dark</button>
+              <button type="button" data-theme-option="light">Light</button>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-text"><strong>Animated background</strong><small>Weather effects behind the content</small></div>
+            <button type="button" class="switch" id="set-anim" role="switch" aria-checked="true" aria-label="Animated background"><span></span></button>
+          </div>
+        </div>
+
+        <div class="card setting-group">
+          <h3>Units</h3>
+          <div class="setting-row">
+            <div class="setting-text"><strong>Temperature</strong><small>Wind speed follows: km/h or mph</small></div>
+            <div class="toggle" id="set-unit">
+              <button type="button" data-unit="C">Celsius</button>
+              <button type="button" data-unit="F">Fahrenheit</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card setting-group">
+          <h3>Start-up</h3>
+          <div class="setting-row">
+            <div class="setting-text"><strong>Home city</strong><small id="home-city-desc"></small></div>
+            <div class="setting-actions">
+              <button type="button" class="btn" id="set-home-city">Use current city</button>
+              <button type="button" class="btn btn-quiet" id="clear-home-city">Reset</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card setting-group">
+          <h3>About</h3>
+          <p class="muted">
+            Weather data from <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>.
+            City data from <a href="https://www.geonames.org" target="_blank" rel="noopener">GeoNames</a> (CC BY 4.0).
+            Map tiles from Esri, rendered with <a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>.
+          </p>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="js/icons.js"></script>
+  <script src="js/background.js"></script>
+  <script src="js/map.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
