@@ -2,18 +2,20 @@
 // Network first: when online everything comes fresh from the server (so code changes show up
 // on the next reload); each answer is also saved, and used when the network is unavailable.
 
-const CACHE = "weather-v1";
+const CACHE = "weather-v2";
 
 // The app itself, saved on install so it opens even if the first visit ends offline
 const APP_FILES = [
   "/", "/css/style.css",
-  "/js/icons.js", "/js/background.js", "/js/map.js", "/js/app.js",
+  "/js/weather-core.js", "/js/icons.js", "/js/background.js", "/js/map.js", "/js/app.js",
   "/vendor/leaflet/leaflet.js", "/vendor/leaflet/leaflet.css",
   "/manifest.webmanifest", "/icons/icon-192.png",
 ];
 
 // Only these API answers are worth keeping offline (not search suggestions)
 const SAVED_API = ["/api/weather", "/api/cities", "/api/map/cities"];
+// The browser also asks Open-Meteo directly; keep those forecasts for offline use too
+const WEATHER_HOSTS = ["api.open-meteo.com", "air-quality-api.open-meteo.com"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(APP_FILES)).then(() => self.skipWaiting()));
@@ -31,9 +33,12 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== "GET" || url.origin !== self.location.origin) return;   // map tiles etc.: browser default
-  const isApi = url.pathname.startsWith("/api/");
-  if (isApi && !SAVED_API.includes(url.pathname)) return;
+  if (request.method !== "GET") return;
+  if (url.origin !== self.location.origin) {
+    if (!WEATHER_HOSTS.includes(url.hostname)) return;   // map tiles etc.: browser default
+  } else if (url.pathname.startsWith("/api/") && !SAVED_API.includes(url.pathname)) {
+    return;
+  }
 
   event.respondWith(
     fetch(request)

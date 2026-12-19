@@ -16,7 +16,7 @@ Pages (hash routes, so links and the Back button work):
 - **Frontend:** HTML, CSS, JavaScript (`public/`)
 - **Backend:** Node.js + Express (`server/`)
 - **Storage:** saved cities and settings are kept in each visitor's browser (`localStorage`)
-- **Weather data:** [Open-Meteo](https://open-meteo.com/) (free, no API key)
+- **Weather data:** [Open-Meteo](https://open-meteo.com/) (free, no API key). The browser asks Open-Meteo directly, so each visitor uses their own free daily allowance; the server's `/api/weather` gives the same answer as a backup.
 - **City list:** [GeoNames](https://www.geonames.org/) (CC BY 4.0)
 - **Maps:** [Leaflet](https://leafletjs.com/) with Esri's Dark/Light Gray Canvas tiles (attribution shown on the map)
 
@@ -59,8 +59,6 @@ WEATHER APP/
 │   │   ├── cities.js       GET /api/cities    - weather for saved cities
 │   │   └── map.js          GET /api/map/... - world map cities, name a clicked point
 │   └── utils/
-│       ├── weatherCodes.js weather code -> text ("Overcast")
-│       ├── alerts.js       storm/heavy rain/heat/... alerts for the next 24 h
 │       ├── cache.js        remembers answers for a few minutes (faster, fewer API calls)
 │       └── cityData.js     the local city list, distances, nearest city
 ├── public/                 FRONTEND (runs in the browser)
@@ -71,6 +69,7 @@ WEATHER APP/
 │   ├── css/style.css       styling + responsive layout
 │   └── js/
 │       ├── app.js          page router, API calls, rendering, settings
+│       ├── weather-core.js asks Open-Meteo and shapes the answer (also used by the server)
 │       ├── icons.js        weather line icons (SVG)
 │       ├── background.js   animated weather background (canvas)
 │       └── map.js          mini map + world map page (Leaflet)
@@ -87,7 +86,7 @@ WEATHER APP/
 | Method | Address | What it does |
 |---|---|---|
 | GET | `/api/weather?city=London` | Weather for a city (also accepts `lat`, `lon`, `country`), with `alerts` and `nextRain` |
-| GET | `/api/suggest?q=lo` | Up to 8 city suggestions |
+| GET | `/api/suggest?q=lo` | Up to 8 city suggestions from the local list |
 | GET | `/api/cities?lat=13.08,51.51&lon=80.27,-0.13` | Current weather for saved cities (up to 12) |
 | GET | `/api/map/cities` | Up to 3 major cities per country (world map markers) |
 | GET | `/api/map/place?lat=8.18&lon=77.43` | A name for any point on the map |

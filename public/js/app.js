@@ -1,12 +1,12 @@
 // Frontend controller: hash router (home, dashboard, map, compare, settings), weather loading and
 // rendering, search autocomplete and voice search, shared links, saved cities, settings and theme.
-// Depends on Icons (icons.js), window.WeatherBackground and window.WeatherMap (map.js).
+// Depends on WeatherCore (weather-core.js), Icons (icons.js), window.WeatherBackground and window.WeatherMap (map.js).
 
 const $ = (id) => document.getElementById(id);
 
 // ---------- State ----------
 const state = {
-  data: null,        // last /api/weather response
+  data: null,        // last weather answer (see weather-core.js)
   unit: localStorage.getItem("unit") === "F" ? "F" : "C",
   metric: "humidity",// selected chart tab
   days: 3,           // 3 | 10 forecast days
@@ -750,6 +750,26 @@ function weatherUrl(city, place) {
   return url;
 }
 
+// Weather straight from Open-Meteo (each visitor has their own free allowance there);
+// if that fails, the same answer via our server. Resolves to { data } or { error: message }.
+async function getWeather(city, place) {
+  const coords = place && place.lat != null ? place : undefined;
+  try {
+    return { data: await WeatherCore.fetchWeather(city, coords) };
+  } catch (err) {
+    if (err.notFound) return { error: err.message };
+  }
+  try {
+    const response = await fetch(weatherUrl(city, coords));
+    const data = await response.json();
+    return response.ok ? { data } : { error: data.error };
+  } catch {
+    return { error: navigator.onLine
+      ? "Cannot reach the weather service. Try again in a moment."
+      : "You are offline, and this city has not been opened on this device before." };
+  }
+}
+
 let loadSeq = 0;
 async function loadCity(city, place, { note, quiet = false } = {}) {
   const myLoad = ++loadSeq;
@@ -763,8 +783,6 @@ async function loadCity(city, place, { note, quiet = false } = {}) {
   if (quiet || (switching && document.body.dataset.view === "home")) hideMessage();   // placeholders say it already
   else showMessage("Loading...");
 
-  const url = weatherUrl(city, place);
-
   const failed = (text) => {
     if (quiet && state.data) return;   // a failed background refresh keeps the current numbers
     showMessage(text, true);
@@ -776,12 +794,10 @@ async function loadCity(city, place, { note, quiet = false } = {}) {
   };
 
   try {
-    const response = await fetch(url);
-    const data = await response.json();
+    const { data, error } = await getWeather(city, place);
     if (outdated()) return;
-
-    if (!response.ok) {
-      failed(data.error);
+    if (error) {
+      failed(error);
       return;
     }
 
@@ -795,7 +811,8 @@ async function loadCity(city, place, { note, quiet = false } = {}) {
     }));
     render();
   } catch (err) {
-    if (!outdated()) failed(navigator.onLine ? "Cannot reach the server. Is it running?" : "You are offline, and this city has not been opened on this device before.");
+    console.error(err);
+    if (!outdated()) failed("Something went wrong showing this city.");
   } finally {
     if (!outdated()) {
       state.loading = false;
@@ -882,7 +899,7 @@ function firstVisit() {
 // HTML-escapes external text such as city names
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-// City suggestions under a text box, from /api/suggest. Used by the top search box and the
+// City suggestions under a text box. Used by the top search box and the
 // two boxes on the Compare page. onPick receives the chosen suggestion.
 // Returns { cancel } to drop pending suggestions, e.g. when the form is submitted.
 function attachSuggest({ input, list, container, onPick }) {
@@ -927,9 +944,19 @@ function attachSuggest({ input, list, container, onPick }) {
     }
     const mine = ++latest;
     try {
-      const data = await (await fetch(`/api/suggest?q=${encodeURIComponent(q)}`)).json();
+      // Open-Meteo place search finds small towns (3+ letters); our server's list covers 1-2 letters
+      const [remote, local] = await Promise.all([
+        q.length >= 3 ? WeatherCore.searchPlaces(q, 8).catch(() => []) : [],
+        fetch(`/api/suggest?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => []),
+      ]);
       if (mine !== latest) return;   // a newer request has been issued since
-      items = data;
+      const seen = new Set();
+      items = [...remote, ...local].filter((s) => {
+        const key = `${s.name.toLowerCase()}|${s.country}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).slice(0, 8);
       active = -1;
       show(q);
     } catch {
@@ -1154,9 +1181,12 @@ async function loadSaved() {
 
   const myRequest = ++savedRequest;
   try {
-    const lat = list.map((c) => c.latitude).join(",");
-    const lon = list.map((c) => c.longitude).join(",");
-    const weather = await (await fetch(`/api/cities?lat=${lat}&lon=${lon}`)).json();
+    // Straight from Open-Meteo, else via our server
+    const weather = await WeatherCore.fetchSummaries(list).catch(async () => {
+      const lat = list.map((c) => c.latitude).join(",");
+      const lon = list.map((c) => c.longitude).join(",");
+      return (await fetch(`/api/cities?lat=${lat}&lon=${lon}`)).json();
+    });
     if (myRequest !== savedRequest || !Array.isArray(weather)) return;
     list.forEach((c, i) => { c.weather = weather[i] || c.weather; });
     renderSaved();
@@ -1165,7 +1195,7 @@ async function loadSaved() {
   }
 }
 
-// The same short weather summary /api/cities returns, taken from a full weather response
+// The same short summary as WeatherCore.fetchSummaries, taken from a full weather response
 const summaryFrom = (d) => ({
   temperature: d.current.temperature,
   max: d.forecast[0]?.max,
@@ -1400,8 +1430,7 @@ $("clear-home-city").addEventListener("click", () => {
 });
 
 // ---------- Compare page ----------
-// Two cities side by side. The picks last for this visit; the weather comes from /api/weather
-// (cached on the server, so going back and forth is quick).
+// Two cities side by side. The picks last for this visit; the weather comes from getWeather.
 const compare = { a: null, b: null, data: { a: null, b: null }, seq: { a: 0, b: 0 } };
 const SIDES = ["a", "b"];
 const CHENNAI = { city: "Chennai", lat: 13.0827, lon: 80.2707, country: "India" };
@@ -1423,14 +1452,8 @@ async function loadCompare(side) {
   compare.data[side] = null;
   renderCompare();
   const mine = ++compare.seq[side];
-  let result;
-  try {
-    const res = await fetch(weatherUrl(p.city, p.lat != null ? p : undefined));
-    const data = await res.json();
-    result = res.ok ? data : { error: data.error || "Could not load this city." };
-  } catch {
-    result = { error: "Cannot reach the server." };
-  }
+  const { data, error } = await getWeather(p.city, p);
+  const result = error ? { error } : data;
   if (mine !== compare.seq[side]) return;   // a newer pick replaced this one
   compare.data[side] = result;
   if (!result.error) {   // a typed name now has exact coordinates
