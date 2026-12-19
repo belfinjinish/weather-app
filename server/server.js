@@ -9,7 +9,10 @@ const cityRoutes = require("./routes/cities");
 const mapRoutes = require("./routes/map");
 
 const app = express();
+// Hosting services such as Render choose the port and pass it in PORT; 3000 is for your own computer.
 const PORT = process.env.PORT || 3000;
+
+app.disable("x-powered-by");   // don't advertise the server software to visitors
 
 // Paths are resolved from __dirname so the server works regardless of the launch directory.
 app.use(express.static(path.join(__dirname, "..", "public")));

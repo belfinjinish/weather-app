@@ -1,15 +1,17 @@
 # Weather App
 
-A full-stack weather dashboard: search any city, see current weather, the next 12 hours, a 7-day chart, a 10-day forecast, the city's live local time, weather alerts, rain for the next 2 hours, and save favourite cities. On the first visit it asks for your location (or opens Chennai). It can be installed as an app, works offline with the last weather it loaded, and refreshes itself every 15 minutes.
+A full-stack weather dashboard: search any city, see current weather, the next 12 hours, a 7-day chart, a 10-day forecast, the city's live local time, weather alerts, rain for the next 2 hours, and save favourite cities. On the first visit it asks for your location (or opens Chennai). It can be installed as an app, works offline with the last weather it loaded, and refreshes itself every 15 minutes. Search by typing or by voice (mic button, where the browser supports it).
 
 Pages (hash routes, so links and the Back button work):
 
 | Route | Page |
 |---|---|
-| `#/home` | Home: current city at a glance, alerts, next 2 hours of rain, saved cities, popular cities |
+| `#/home` | Home: current city at a glance, alerts, next 2 hours of rain, today's tips, saved cities, popular cities |
 | `#/dashboard` | Full dashboard for the selected city |
 | `#/map` | World map: pick a major city or any point |
+| `#/compare` | Two cities side by side |
 | `#/settings` | Theme, units, animated background, home city |
+| `#/city?name=London&lat=51.51&lon=-0.13` | Shared link: opens that city on Home (made by the Share button) |
 
 - **Frontend:** HTML, CSS, JavaScript (`public/`)
 - **Backend:** Node.js + Express (`server/`)
@@ -30,6 +32,19 @@ npm start        # plain start
 ```
 
 Then open http://localhost:3000
+
+## Put it online (Render)
+
+1. Push this folder to a GitHub repository.
+2. On [render.com](https://render.com): **New → Web Service**, pick the repository, then set
+   - Build command: `npm install`
+   - Start command: `npm start`
+   - Instance type: Free
+3. Render gives the site an https address such as `https://your-app.onrender.com`.
+   Every `git push` to the main branch redeploys it.
+
+On the free plan the server sleeps after 15 minutes without visitors; the next visit takes about a minute to wake it.
+Open-Meteo is free for non-commercial use.
 
 ## Project structure
 

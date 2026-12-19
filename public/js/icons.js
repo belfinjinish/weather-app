@@ -94,6 +94,15 @@ window.Icons = (() => {
     locate: `<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/>`,
     warning: `<path d="M10.3 4.2 2.9 17.4A2 2 0 0 0 4.6 20.4h14.8a2 2 0 0 0 1.7-3L13.7 4.2a2 2 0 0 0-3.4 0z"/><path d="M12 9.5v4.5M12 17h.01"/>`,
     close: `<path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/>`,
+    // Search, sharing and comparing
+    mic: `<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5v3.5M8.5 21h7"/>`,
+    share: `<circle cx="18" cy="5.5" r="2.5"/><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="M8.2 10.8l7.6-4.1M8.2 13.2l7.6 4.1"/>`,
+    compare: `<rect x="3.5" y="4" width="7" height="16" rx="1.8"/><rect x="13.5" y="4" width="7" height="16" rx="1.8"/><path d="M6 9h2M16 9h2M6 13h2M16 13h2"/>`,
+    swap: `<path d="M7 4.5 3.5 8 7 11.5M3.5 8h13M17 12.5l3.5 3.5-3.5 3.5M20.5 16h-13"/>`,
+    // Tips
+    umbrella: `<path d="M3 12a9 9 0 0 1 18 0z"/><path d="M12 12v6.5a2 2 0 0 1-4 0M12 3v-0.5"/>`,
+    shirt: `<path d="M8.5 3.5 4 6l-1.5 4.5 3 1V20.5h13v-9l3-1L20 6l-4.5-2.5a3.5 3.5 0 0 1-7 0z"/>`,
+    walk: `<circle cx="13" cy="4.5" r="1.8"/><path d="M10 21l2.2-6.2L15 17v4M9 12.5l1.8-5 3.6 1.2 2.1 3.3M12.2 14.8 10.8 7.5M7 11l3.8-3.5"/>`,
   };
 
   return {

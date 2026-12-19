@@ -1,5 +1,5 @@
-// Frontend controller: hash router (home, dashboard, map, settings), weather loading and
-// rendering, search autocomplete, saved cities, settings and theme.
+// Frontend controller: hash router (home, dashboard, map, compare, settings), weather loading and
+// rendering, search autocomplete and voice search, shared links, saved cities, settings and theme.
 // Depends on Icons (icons.js), window.WeatherBackground and window.WeatherMap (map.js).
 
 const $ = (id) => document.getElementById(id);
@@ -144,6 +144,7 @@ function renderHome(d) {
   $("hero-range").textContent = today ? `H:${deg(today.max)}  L:${deg(today.min)}` : "";
   renderPills(d);
   renderNextRain(d);
+  renderTips(d);
   renderTiles(d);
   updateFreshness();
 }
@@ -161,6 +162,7 @@ function renderHomeSkeleton(note = "Loading weather…") {
   $("panel-hourly").innerHTML = `<div class="pill skel"></div>`.repeat(12);
   $("panel-weekly").innerHTML = `<div class="pill skel"></div>`.repeat(10);
   $("rain-next").hidden = true;
+  $("tips-section").hidden = true;
   $("alerts").hidden = true;
   const tile = (cls = "") =>
     `<div class="card tile ${cls}">${bar("skel-head")}${bar("skel-value")}${bar("skel-sub")}</div>`;
@@ -222,6 +224,84 @@ function renderNextRain(d) {
       <div><strong>${headline}</strong><small>Next 2 hours, in 15-minute steps</small></div>
     </div>${chart}`;
   box.hidden = false;
+}
+
+// ---------- Home: today's tips ----------
+// Plain-language advice from the next 12 hours. Most important first; at most 4 are shown.
+// warn: true marks a tip about something unpleasant (rain, poor air, strong sun, wind).
+function buildTips(d) {
+  const c = d.current;
+  const next = d.hourly;                 // the next 12 hours, [0] = now
+  const tips = [];
+  const at = (h, i) => (i === 0 ? "now" : `around ${clock(h.time).toUpperCase()}`);
+
+  // Rain: the first hour likely to be wet
+  const wetIndex = next.findIndex((h) => h.rainChance >= 50 || h.rain >= 0.5);
+  const maxChance = Math.max(...next.map((h) => h.rainChance ?? 0));
+  if (wetIndex >= 0) {
+    const h = next[wetIndex];
+    tips.push({ icon: "umbrella", warn: true, title: "Take an umbrella",
+      text: `Rain is likely ${at(h, wetIndex)} (${h.rainChance}% chance).` });
+  }
+
+  // Air quality
+  if (d.air && d.air.aqi > 100) {
+    tips.push({ icon: "air", warn: true, title: d.air.aqi > 150 ? "Wear a mask outside" : "Go easy outdoors",
+      text: `Air quality is ${levelFor(AQI_LEVELS, d.air.aqi).toLowerCase()} (AQI ${d.air.aqi}). Avoid long or hard exercise outside.` });
+  }
+
+  // Strong sun: hours still ahead today with UV 6 or more (chart data starts at midnight)
+  const strongSun = d.chart.time
+    .map((time, i) => ({ time, uv: d.chart.uv[i] }))
+    .slice(0, 24)
+    .filter((h) => h.uv >= 6 && h.time >= next[0].time);
+  if (strongSun.length) {
+    const peak = Math.max(...strongSun.map((h) => h.uv));
+    const until = strongSun[strongSun.length - 1].time.slice(0, 11) +
+      String(parseInt(strongSun[strongSun.length - 1].time.slice(11, 13), 10) + 1).padStart(2, "0") + ":00";
+    tips.push({ icon: "uv", warn: true, title: "Use sunscreen",
+      text: `UV is high until ${clock(until).toUpperCase()} (up to ${Math.round(peak)}). Wear a hat and sunglasses.` });
+  }
+
+  // Wind
+  if (c.windSpeed >= 30) {
+    const w = wind(c.windSpeed);
+    tips.push({ icon: "wind", warn: true, title: "It's windy",
+      text: `Winds of ${w.value} ${w.unit}. Hold on to hats and umbrellas.` });
+  }
+
+  // What to wear, from the feels-like temperature
+  const f = c.feelsLike;
+  const wear = f <= 0 ? "a warm coat, hat and gloves" : f < 10 ? "a warm jacket" : f < 18 ? "a light jacket or a sweater"
+    : f < 26 ? "a T-shirt; it's comfortable out" : "light, loose clothes and drink plenty of water";
+  tips.push({ icon: "shirt", title: "What to wear", text: `Feels like ${deg(f)}. Wear ${wear}.` });
+
+  // Best time to be outside: dry hours, feels-like closest to 22 °C, daylight preferred
+  const candidates = next
+    .map((h, i) => ({ h, i, score: Math.abs(h.feelsLike - 22) + (h.isDay ? 0 : 6) }))
+    .filter(({ h }) => (h.rainChance ?? 0) < 40);
+  if (candidates.length) {
+    const best = candidates.reduce((a, b) => (b.score < a.score ? b : a));
+    tips.push({ icon: "walk", title: "Best time to go out",
+      text: `${best.i === 0 ? "Right now" : clock(best.h.time).toUpperCase()}: feels like ${deg(best.h.feelsLike)}, ${best.h.rainChance ?? 0}% chance of rain.` });
+  }
+
+  // Dry day
+  if (wetIndex < 0 && maxChance < 30) {
+    tips.push({ icon: "umbrella", title: "No umbrella needed", text: "It should stay dry for the next 12 hours." });
+  }
+
+  return tips.slice(0, 4);
+}
+
+function renderTips(d) {
+  const tips = buildTips(d);
+  $("tips-section").hidden = tips.length === 0;
+  $("tips").innerHTML = tips.map((t) => `
+    <div class="card advice ${t.warn ? "warn" : ""}">
+      <span class="advice-icon">${Icons.ui(t.icon)}</span>
+      <div><strong>${t.title}</strong><p>${t.text}</p></div>
+    </div>`).join("");
 }
 
 // ---------- Weather alerts ----------
@@ -664,6 +744,12 @@ function render() {
 // place.mine marks the visitor's own location.
 // Options: note = text above the placeholders; quiet = background refresh with no loading message.
 // Only the newest request counts: a slow answer for an earlier city is ignored.
+function weatherUrl(city, place) {
+  let url = `/api/weather?city=${encodeURIComponent(city)}`;
+  if (place) url += `&lat=${place.lat}&lon=${place.lon}&country=${encodeURIComponent(place.country || "")}`;
+  return url;
+}
+
 let loadSeq = 0;
 async function loadCity(city, place, { note, quiet = false } = {}) {
   const myLoad = ++loadSeq;
@@ -677,10 +763,7 @@ async function loadCity(city, place, { note, quiet = false } = {}) {
   if (quiet || (switching && document.body.dataset.view === "home")) hideMessage();   // placeholders say it already
   else showMessage("Loading...");
 
-  let url = `/api/weather?city=${encodeURIComponent(city)}`;
-  if (place) {
-    url += `&lat=${place.lat}&lon=${place.lon}&country=${encodeURIComponent(place.country || "")}`;
-  }
+  const url = weatherUrl(city, place);
 
   const failed = (text) => {
     if (quiet && state.data) return;   // a failed background refresh keeps the current numbers
@@ -796,107 +879,237 @@ function firstVisit() {
 }
 
 // ---------- Search autocomplete ----------
-const input = $("city-input");
-const list = $("suggestions");
-let suggestions = [];
-let activeIndex = -1;   // keyboard-highlighted item, -1 = none
-let latestRequest = 0;  // sequence number used to discard stale responses
-let debounceTimer;
-
 // HTML-escapes external text such as city names
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-function closeList() {
-  list.hidden = true;
-  activeIndex = -1;
-  input.setAttribute("aria-expanded", "false");
+// City suggestions under a text box, from /api/suggest. Used by the top search box and the
+// two boxes on the Compare page. onPick receives the chosen suggestion.
+// Returns { cancel } to drop pending suggestions, e.g. when the form is submitted.
+function attachSuggest({ input, list, container, onPick }) {
+  let items = [];
+  let active = -1;    // keyboard-highlighted item, -1 = none
+  let latest = 0;     // sequence number used to discard stale responses
+  let timer;
+
+  function close() {
+    list.hidden = true;
+    active = -1;
+    input.setAttribute("aria-expanded", "false");
+  }
+
+  function show(query) {
+    if (items.length === 0) {
+      list.innerHTML = `<li class="empty">No cities found</li>`;
+    } else {
+      const n = query.length;
+      list.innerHTML = items
+        .map((s, i) => {
+          // Bold the typed prefix
+          const match = s.name.toLowerCase().startsWith(query.toLowerCase());
+          const title = match ? `<b>${esc(s.name.slice(0, n))}</b>${esc(s.name.slice(n))}` : esc(s.name);
+          const sub = [s.region, s.country].filter(Boolean).join(", ");
+          return `<li role="option" data-index="${i}" class="${i === active ? "active" : ""}">
+                    <span>${title}</span><small>${esc(sub)}</small>
+                  </li>`;
+        })
+        .join("");
+    }
+    list.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+  }
+
+  async function load() {
+    const q = input.value.trim();
+    if (!q) {
+      items = [];
+      close();
+      return;
+    }
+    const mine = ++latest;
+    try {
+      const data = await (await fetch(`/api/suggest?q=${encodeURIComponent(q)}`)).json();
+      if (mine !== latest) return;   // a newer request has been issued since
+      items = data;
+      active = -1;
+      show(q);
+    } catch {
+      close();
+    }
+  }
+
+  function pick(s) {
+    input.value = s.name;
+    items = [];
+    close();
+    onPick(s);
+  }
+
+  // Debounce: query 150 ms after the last keystroke
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(load, 150);
+  });
+  input.addEventListener("focus", () => {
+    if (input.value.trim() && items.length) show(input.value.trim());
+  });
+  input.addEventListener("keydown", (e) => {
+    if (list.hidden || items.length === 0) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+      show(input.value.trim());
+      list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && active >= 0) {
+      e.preventDefault();
+      pick(items[active]);
+    } else if (e.key === "Escape") {
+      close();
+    }
+  });
+  // mousedown fires before the input blurs, so the selection is not lost
+  list.addEventListener("mousedown", (e) => {
+    const li = e.target.closest("li[data-index]");
+    if (!li) return;
+    e.preventDefault();
+    pick(items[Number(li.dataset.index)]);
+  });
+  document.addEventListener("click", (e) => {
+    if (!container.contains(e.target)) close();
+  });
+
+  return {
+    cancel() {
+      clearTimeout(timer);
+      latest++;   // invalidate in-flight requests
+      close();
+    },
+  };
 }
 
-function renderList(query) {
-  if (suggestions.length === 0) {
-    list.innerHTML = `<li class="empty">No cities found</li>`;
-  } else {
-    const n = query.length;
-    list.innerHTML = suggestions
-      .map((s, i) => {
-        // Bold the typed prefix
-        const match = s.name.toLowerCase().startsWith(query.toLowerCase());
-        const title = match ? `<b>${esc(s.name.slice(0, n))}</b>${esc(s.name.slice(n))}` : esc(s.name);
-        const sub = [s.region, s.country].filter(Boolean).join(", ");
-        return `<li role="option" data-index="${i}" class="${i === activeIndex ? "active" : ""}">
-                  <span>${title}</span><small>${esc(sub)}</small>
-                </li>`;
-      })
-      .join("");
-  }
-  list.hidden = false;
-  input.setAttribute("aria-expanded", "true");
+const placeOf = (s) => ({ lat: s.latitude, lon: s.longitude, country: s.country });
+
+const input = $("city-input");
+const mainSuggest = attachSuggest({
+  input,
+  list: $("suggestions"),
+  container: $("search-form"),
+  onPick: (s) => openCity(s.name, placeOf(s)),
+});
+
+// ---------- Voice search ----------
+// Uses the browser's speech recognition (Chrome, Edge, Safari). Hidden where it is missing,
+// and on insecure pages, where browsers refuse the microphone.
+const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+// "What's the weather like in New York today?" -> "New York"
+function cityFromSpeech(text) {
+  let t = text.trim().replace(/[.?!]+$/, "");
+  const after = t.match(/\b(?:in|for|at)\s+(.+)$/i);   // the words after the last "in/for/at"
+  if (after) t = after[1];
+  let previous;
+  do {
+    previous = t;
+    t = t.replace(/^(?:weather|forecast|temperature|show|search|find)\s+/i, "")
+         .replace(/\s+(?:weather|forecast|temperature|today|tomorrow|now|right now|please)$/i, "")
+         .trim();
+  } while (t !== previous);
+  return t.replace(/\b\w/g, (ch) => ch.toUpperCase());
 }
 
-async function fetchSuggestions() {
-  const q = input.value.trim();
-  if (!q) {
-    suggestions = [];
-    closeList();
-    return;
+if (Recognition && window.isSecureContext) {
+  const mic = $("mic-btn");
+  mic.hidden = false;
+  let recognition = null;
+
+  const stop = () => {
+    mic.classList.remove("listening");
+    mic.setAttribute("aria-label", "Search by voice");
+    input.placeholder = "Search city";
+    recognition = null;
+  };
+
+  const VOICE_ERRORS = {
+    "not-allowed": "Microphone access is blocked. Allow it in your browser's site settings.",
+    "no-speech": "I didn't hear anything. Press the microphone and say a city name.",
+    "audio-capture": "No microphone was found.",
+    network: "Voice search needs an internet connection.",
+  };
+
+  mic.addEventListener("click", () => {
+    if (recognition) { recognition.stop(); return; }   // second press stops listening
+    recognition = new Recognition();
+    recognition.lang = navigator.language || "en-US";
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    recognition.onresult = (e) => {
+      const city = cityFromSpeech(e.results[0][0].transcript);
+      if (!city) return;
+      input.value = city;
+      mainSuggest.cancel();
+      openCity(city);
+    };
+    recognition.onerror = (e) => {
+      if (e.error !== "aborted") showMessage(VOICE_ERRORS[e.error] || "Voice search did not work. Try typing instead.", true);
+    };
+    recognition.onend = stop;
+    mic.classList.add("listening");
+    mic.setAttribute("aria-label", "Stop listening");
+    input.value = "";
+    input.placeholder = "Listening… say a city";
+    recognition.start();
+  });
+}
+
+// ---------- Share a city ----------
+// Links look like  #/city?name=London&country=United+Kingdom&lat=51.5072&lon=-0.1276
+function shareLink(d) {
+  const params = new URLSearchParams({ name: d.city, country: d.country || "", lat: d.latitude, lon: d.longitude });
+  return `${location.origin}${location.pathname}#/city?${params}`;
+}
+
+// Shows a short note in the message bar, then hides it
+let flashSeq = 0;
+function flash(text) {
+  showMessage(text);
+  const mine = ++flashSeq;
+  setTimeout(() => { if (mine === flashSeq && $("message").textContent === text) hideMessage(); }, 3500);
+}
+
+// Phones get the system share sheet; computers copy the link
+async function shareCity() {
+  const d = state.data;
+  if (!d) return;
+  const url = shareLink(d);
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    try {
+      await navigator.share({ title: `Weather in ${d.city}`, text: `${d.city}: ${deg(d.current.temperature)}, ${d.current.description}`, url });
+      return;
+    } catch (err) {
+      if (err.name === "AbortError") return;   // the visitor closed the share sheet
+    }
   }
-  const myRequest = ++latestRequest;
   try {
-    const res = await fetch(`/api/suggest?q=${encodeURIComponent(q)}`);
-    const data = await res.json();
-    if (myRequest !== latestRequest) return;   // a newer request has been issued since
-    suggestions = data;
-    activeIndex = -1;
-    renderList(q);
-  } catch (err) {
-    closeList();
+    await navigator.clipboard.writeText(url);
+    flash(`Link to ${d.city} copied. Paste it anywhere to share.`);
+  } catch {
+    window.prompt("Copy this link:", url);   // clipboard is unavailable on insecure pages
   }
 }
+document.querySelectorAll("[data-share]").forEach((btn) => btn.addEventListener("click", shareCity));
 
-function pickSuggestion(s) {
-  input.value = s.name;
-  suggestions = [];
-  closeList();
-  openCity(s.name, { lat: s.latitude, lon: s.longitude, country: s.country });
+// Opens the city from a shared link, then shows it on the Home page
+function openSharedLink(hash) {
+  const p = new URLSearchParams(hash.split("?")[1] || "");
+  history.replaceState(null, "", "#/home");
+  route();
+  const name = (p.get("name") || "").trim().slice(0, 100);
+  if (!name) return false;
+  const lat = Number(p.get("lat")), lon = Number(p.get("lon"));
+  const hasCoords = p.has("lat") && p.has("lon") && Number.isFinite(lat) && Number.isFinite(lon);
+  state.userPicked = true;
+  loadCity(name, hasCoords ? { lat, lon, country: p.get("country") || "" } : undefined);
+  return true;
 }
-
-// Debounce: query 150 ms after the last keystroke
-input.addEventListener("input", () => {
-  clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(fetchSuggestions, 150);
-});
-
-input.addEventListener("focus", () => {
-  if (input.value.trim() && suggestions.length) renderList(input.value.trim());
-});
-
-input.addEventListener("keydown", (e) => {
-  if (list.hidden || suggestions.length === 0) return;
-  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    e.preventDefault();
-    const step = e.key === "ArrowDown" ? 1 : -1;
-    activeIndex = (activeIndex + step + suggestions.length) % suggestions.length;
-    renderList(input.value.trim());
-    list.querySelector(".active")?.scrollIntoView({ block: "nearest" });
-  } else if (e.key === "Enter" && activeIndex >= 0) {
-    e.preventDefault();
-    pickSuggestion(suggestions[activeIndex]);
-  } else if (e.key === "Escape") {
-    closeList();
-  }
-});
-
-// mousedown fires before the input blurs, so the selection is not lost
-list.addEventListener("mousedown", (e) => {
-  const li = e.target.closest("li[data-index]");
-  if (!li) return;
-  e.preventDefault();
-  pickSuggestion(suggestions[Number(li.dataset.index)]);
-});
-
-document.addEventListener("click", (e) => {
-  if (!$("search-form").contains(e.target)) closeList();
-});
 
 // ---------- Saved cities (kept in this browser) ----------
 // Each visitor has their own list in localStorage; the server only supplies the weather.
@@ -1065,9 +1278,7 @@ $("saved-list").addEventListener("click", (e) => {
 // ---------- Events ----------
 $("search-form").addEventListener("submit", (e) => {
   e.preventDefault();
-  clearTimeout(debounceTimer);
-  latestRequest++;            // invalidate in-flight suggestion requests
-  closeList();
+  mainSuggest.cancel();
   const city = input.value.trim();
   if (city) openCity(city);
 });
@@ -1098,6 +1309,7 @@ function setUnit(unit) {
   markActive(["unit-toggle", "set-unit"], "unit", unit);
   render();
   renderSaved();
+  renderCompare();
 }
 for (const id of ["unit-toggle", "set-unit"]) {
   $(id).addEventListener("click", (e) => {
@@ -1187,6 +1399,219 @@ $("clear-home-city").addEventListener("click", () => {
   renderHomeCitySetting();
 });
 
+// ---------- Compare page ----------
+// Two cities side by side. The picks last for this visit; the weather comes from /api/weather
+// (cached on the server, so going back and forth is quick).
+const compare = { a: null, b: null, data: { a: null, b: null }, seq: { a: 0, b: 0 } };
+const SIDES = ["a", "b"];
+const CHENNAI = { city: "Chennai", lat: 13.0827, lon: 80.2707, country: "India" };
+const samePlace = (p, q) => p && q && p.lat != null && Math.abs(p.lat - q.lat) < 0.01 && Math.abs(p.lon - q.lon) < 0.01;
+
+// First city: the one on screen. Second: a saved city, else a popular one, that is different.
+function compareDefaults() {
+  const d = state.data;
+  compare.a ||= d ? { city: d.city, lat: d.latitude, lon: d.longitude, country: d.country } : CHENNAI;
+  compare.b ||= [
+    ...state.saved.map((c) => ({ city: c.name, lat: c.latitude, lon: c.longitude, country: c.country })),
+    ...POPULAR.map(([city, country, lat, lon]) => ({ city, lat, lon, country })),
+  ].find((p) => !samePlace(p, compare.a));
+}
+
+async function loadCompare(side) {
+  const p = compare[side];
+  $(`cmp-${side}`).value = p.city;
+  compare.data[side] = null;
+  renderCompare();
+  const mine = ++compare.seq[side];
+  let result;
+  try {
+    const res = await fetch(weatherUrl(p.city, p.lat != null ? p : undefined));
+    const data = await res.json();
+    result = res.ok ? data : { error: data.error || "Could not load this city." };
+  } catch {
+    result = { error: "Cannot reach the server." };
+  }
+  if (mine !== compare.seq[side]) return;   // a newer pick replaced this one
+  compare.data[side] = result;
+  if (!result.error) {   // a typed name now has exact coordinates
+    compare[side] = { city: result.city, lat: result.latitude, lon: result.longitude, country: result.country };
+    $(`cmp-${side}`).value = result.city;
+  }
+  renderCompare();
+}
+
+// Called when the page opens: fill in defaults, load what is missing or older than 15 minutes
+function showCompare() {
+  compareDefaults();
+  for (const side of SIDES) {
+    const d = compare.data[side];
+    $(`cmp-${side}`).value = compare[side].city;
+    if (!d || d.error || Date.now() - Date.parse(d.updatedAt) > REFRESH_MS) loadCompare(side);
+  }
+  renderCompare();
+}
+
+for (const side of SIDES) {
+  const box = $(`cmp-${side}`);
+  attachSuggest({
+    input: box,
+    list: $(`cmp-${side}-list`),
+    container: box.parentElement,
+    onPick: (s) => { compare[side] = { city: s.name, ...placeOf(s) }; loadCompare(side); },
+  });
+  // Enter without choosing a suggestion: look the name up
+  box.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.defaultPrevented || !box.value.trim()) return;
+    compare[side] = { city: box.value.trim() };
+    loadCompare(side);
+  });
+}
+
+$("cmp-swap").addEventListener("click", () => {
+  [compare.a, compare.b] = [compare.b, compare.a];
+  [compare.data.a, compare.data.b] = [compare.data.b, compare.data.a];
+  compare.seq.a++; compare.seq.b++;   // answers still on their way are for the old sides
+  for (const side of SIDES) {
+    $(`cmp-${side}`).value = compare[side]?.city || "";
+    if (!compare.data[side]) loadCompare(side);
+  }
+  renderCompare();
+});
+
+const localTime = (tz) => new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(new Date());
+
+// Minutes ahead of UTC for a timezone, e.g. "Asia/Kolkata" -> 330
+function tzOffsetMinutes(tz) {
+  const name = new Intl.DateTimeFormat("en-US", { timeZone: tz, timeZoneName: "longOffset" })
+    .formatToParts(new Date()).find((p) => p.type === "timeZoneName")?.value || "";
+  const m = /GMT([+-])(\d{1,2})(?::(\d{2}))?/.exec(name);
+  return m ? (m[1] === "-" ? -1 : 1) * (parseInt(m[2], 10) * 60 + parseInt(m[3] || "0", 10)) : 0;
+}
+const duration = (mins) => `${Math.floor(Math.abs(mins) / 60)}h${Math.abs(mins) % 60 ? ` ${Math.abs(mins) % 60}m` : ""}`;
+
+function cmpCard(side, d, p) {
+  const shell = (body) => `<div class="card cmp-card ${side}">${body}</div>`;
+  if (!d) return shell(`<div class="cmp-loading">Loading ${esc(p?.city || "")}…</div>`);
+  if (d.error) return shell(`<div class="cmp-loading">${esc(d.error)}</div>`);
+  const today = d.forecast[0];
+  return shell(`
+    <div class="cmp-head">
+      <span class="cmp-icon">${iconFor(d.current.code, d.current.isDay)}</span>
+      <div><strong>${esc(d.city)}</strong><small>${esc(d.country || "")} · ${localTime(d.timezone)}</small></div>
+    </div>
+    <div class="cmp-temp">${deg(d.current.temperature)}</div>
+    <div class="cmp-desc">${esc(d.current.description)} · H:${deg(today.max)} L:${deg(today.min)}</div>`);
+}
+
+// A few plain sentences about the biggest differences
+function compareSummary(A, B) {
+  const out = [];
+  const n = (d) => `<strong>${esc(d.city)}</strong>`;
+
+  const gapC = A.current.temperature - B.current.temperature;
+  const gap = Math.round(state.unit === "C" ? gapC : (gapC * 9) / 5);
+  if (Math.abs(gap) < 1) out.push(`${n(A)} and ${n(B)} are about the same temperature right now.`);
+  else out.push(`${n(gap > 0 ? A : B)} is ${Math.abs(gap)}° warmer than ${n(gap > 0 ? B : A)} right now.`);
+
+  const wet = (d) => (d.rainNext24h ?? 0) >= 0.5;
+  const mm = (d) => `${(d.rainNext24h ?? 0).toFixed(1)} mm`;
+  if (!wet(A) && !wet(B)) out.push("Both should stay dry for the next 24 hours.");
+  else if (wet(A) && wet(B)) out.push(`Rain is expected in both over the next 24 hours: ${mm(A)} in ${n(A)}, ${mm(B)} in ${n(B)}.`);
+  else {
+    const [rainy, dry] = wet(A) ? [A, B] : [B, A];
+    out.push(`${n(rainy)} expects ${mm(rainy)} of rain in the next 24 hours; ${n(dry)} should stay dry.`);
+  }
+
+  if (A.air && B.air && Math.abs(A.air.aqi - B.air.aqi) >= 20) {
+    const [clean, dirty] = A.air.aqi < B.air.aqi ? [A, B] : [B, A];
+    out.push(`The air is cleaner in ${n(clean)} (AQI ${clean.air.aqi} vs ${dirty.air.aqi}).`);
+  }
+
+  const time = tzOffsetMinutes(A.timezone) - tzOffsetMinutes(B.timezone);
+  out.push(time === 0 ? `${n(A)} and ${n(B)} share the same time.`
+    : `${n(A)} is ${duration(time)} ${time > 0 ? "ahead of" : "behind"} ${n(B)}.`);
+  return out;
+}
+
+const COMPARE_ROWS = [
+  ["Now", (d) => `${deg(d.current.temperature)}, ${esc(d.current.description).toLowerCase()}`],
+  ["Feels like", (d) => deg(d.current.feelsLike)],
+  ["Today", (d) => `H:${deg(d.forecast[0].max)} L:${deg(d.forecast[0].min)}`],
+  ["Humidity", (d) => `${d.current.humidity}%`],
+  ["Wind", (d) => { const w = wind(d.current.windSpeed); return `${w.value} ${w.unit} from the ${compassFor(d.current.windDirection ?? 0)}`; }],
+  ["Chance of rain", (d) => `${Math.max(...d.hourly.map((h) => h.rainChance ?? 0))}% in the next 12 h`],
+  ["Rain, next 24 h", (d) => `${(d.rainNext24h ?? 0).toFixed(1)} mm`],
+  ["UV index", (d) => `${Math.round(d.current.uv)} now, ${Math.round(Math.max(...d.chart.uv.slice(0, 24)))} at peak`],
+  ["Air quality", (d) => (d.air ? `${d.air.aqi}, ${levelFor(AQI_LEVELS, d.air.aqi).toLowerCase()}` : "–")],
+  ["Sunrise / sunset", (d) => `${clock(d.sun.sunrise, true).toUpperCase()} / ${clock(d.sun.sunset, true).toUpperCase()}`],
+  ["Daylight", (d) => duration(isoMinutes(d.sun.sunset) - isoMinutes(d.sun.sunrise))],
+  ["Local time", (d) => localTime(d.timezone)],
+];
+
+function renderCompare() {
+  if (!compare.a) return;
+  const A = compare.data.a, B = compare.data.b;
+  $("compare-cards").innerHTML = SIDES.map((s) => cmpCard(s, compare.data[s], compare[s])).join("");
+
+  const ready = Boolean(A && B && !A.error && !B.error);
+  document.querySelectorAll("#view-compare .compare-block").forEach((el) => { el.hidden = !ready; });
+  $("compare-summary").innerHTML = ready ? compareSummary(A, B).map((t) => `<li>${t}</li>`).join("") : "";
+  if (!ready) return;
+
+  $("compare-table").innerHTML = `
+    <thead><tr><th></th>
+      <th><i class="cmp-dot cmp-a"></i>${esc(A.city)}</th>
+      <th><i class="cmp-dot cmp-b"></i>${esc(B.city)}</th></tr></thead>
+    <tbody>${COMPARE_ROWS.map(([label, value]) => `<tr><th scope="row">${label}</th><td>${value(A)}</td><td>${value(B)}</td></tr>`).join("")}</tbody>`;
+  $("compare-legend").innerHTML = `
+    <span><i class="cmp-dot cmp-a"></i>${esc(A.city)}</span>
+    <span><i class="cmp-dot cmp-b"></i>${esc(B.city)}</span>
+    <span>solid = high, dashed = low</span>`;
+  drawCompareChart(A, B);
+}
+
+// Daily highs (solid) and lows (dashed) for the next 7 days, both cities on one scale
+function drawCompareChart(A, B) {
+  const wrap = $("compare-chart");
+  const W = wrap.clientWidth || 600, H = wrap.clientHeight || 240;
+  const pad = { l: 40, r: 14, t: 14, b: 26 };
+  const days = Math.min(7, A.forecast.length, B.forecast.length);
+  const series = [
+    { cls: "a", values: A.forecast.slice(0, days).map((f) => toUnit(f.max)) },
+    { cls: "a", values: A.forecast.slice(0, days).map((f) => toUnit(f.min)), dashed: true },
+    { cls: "b", values: B.forecast.slice(0, days).map((f) => toUnit(f.max)) },
+    { cls: "b", values: B.forecast.slice(0, days).map((f) => toUnit(f.min)), dashed: true },
+  ];
+  // Whole-degree scale with 4 equal steps, so the side labels go up evenly
+  const all = series.flatMap((s) => s.values);
+  const min = Math.floor(Math.min(...all)) - 1;
+  const step = Math.max(1, Math.ceil((Math.max(...all) + 1 - min) / 4));
+  const max = min + step * 4;
+  const x = (i) => pad.l + (i / (days - 1)) * (W - pad.l - pad.r);
+  const y = (v) => pad.t + (1 - (v - min) / (max - min)) * (H - pad.t - pad.b);
+
+  let grid = "";
+  for (let t = 0; t <= 4; t++) {
+    const v = min + ((max - min) * t) / 4;
+    grid += `<line class="chart-grid" x1="${pad.l}" x2="${W - pad.r}" y1="${y(v)}" y2="${y(v)}"/>
+             <text class="chart-text" x="${pad.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11">${Math.round(v)}°</text>`;
+  }
+  const labels = A.forecast.slice(0, days).map((f, i) =>
+    `<text class="chart-text" x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11">${i === 0 ? "Today" : weekday(f.date)}</text>`).join("");
+  const lines = series.map((s) => {
+    const points = s.values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const dots = s.dashed ? "" : s.values.map((v, i) => `<circle class="cmp-point ${s.cls}" cx="${x(i)}" cy="${y(v)}" r="3.5"/>`).join("");
+    return `<polyline class="cmp-line ${s.cls}" points="${points}" ${s.dashed ? 'stroke-dasharray="5 5" opacity="0.7"' : ""}/>${dots}`;
+  }).join("");
+
+  wrap.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Daily high and low temperatures for the next ${days} days">${grid}${labels}${lines}</svg>`;
+}
+new ResizeObserver(() => {
+  if (!$("view-compare").hidden && compare.data.a && compare.data.b && !compare.data.a.error && !compare.data.b.error) {
+    drawCompareChart(compare.data.a, compare.data.b);
+  }
+}).observe($("compare-chart"));
+
 // ---------- Sidebar menu ----------
 // Hover and keyboard focus are handled in CSS; the button adds a tap/click toggle for touch screens.
 const sidebar = $("sidebar");
@@ -1201,11 +1626,15 @@ document.addEventListener("click", (e) => { if (!sidebar.contains(e.target)) set
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") setMenuOpen(false); });
 
 // ---------- Router ----------
-const VIEWS = ["home", "dashboard", "map", "settings"];
+const VIEWS = ["home", "dashboard", "map", "compare", "settings"];
 const go = (view) => { location.hash = `#/${view}`; };
 
 function route() {
   const name = location.hash.replace(/^#\/?/, "");
+  if (name.startsWith("city?")) {   // a shared link: open that city on the Home page
+    state.openedLink = openSharedLink(name);
+    return;
+  }
   const view = VIEWS.includes(name) ? name : "home";
   for (const v of VIEWS) $(`view-${v}`).hidden = v !== view;
   document.querySelectorAll(".nav-btn[data-view]").forEach((a) => {
@@ -1217,6 +1646,7 @@ function route() {
   document.body.dataset.view = view;
   if (view === "map") window.WeatherMap?.show();
   if (view === "settings") renderHomeCitySetting();
+  if (view === "compare") showCompare();
   window.scrollTo(0, 0);
 }
 window.addEventListener("hashchange", route);
@@ -1288,5 +1718,6 @@ route();
 // Start with the home city, else the last viewed place, else the visitor's location (or Chennai)
 let startPlace = readHomeCity();
 try { startPlace ||= JSON.parse(localStorage.getItem("lastPlace")); } catch { startPlace = null; }
-if (startPlace && startPlace.city) loadCity(startPlace.city, startPlace);
+if (state.openedLink) { /* a shared link is already loading */ }
+else if (startPlace && startPlace.city) loadCity(startPlace.city, startPlace);
 else firstVisit();

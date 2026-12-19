@@ -34,6 +34,7 @@
             <a class="nav-btn" href="#/home" data-view="home"><span class="nav-icon" data-icon="home"></span><span class="nav-label">Home</span></a>
             <a class="nav-btn" href="#/dashboard" data-view="dashboard"><span class="nav-icon" data-icon="dashboard"></span><span class="nav-label">Dashboard</span></a>
             <a class="nav-btn" href="#/map" data-view="map"><span class="nav-icon" data-icon="map"></span><span class="nav-label">World map</span></a>
+            <a class="nav-btn" href="#/compare" data-view="compare"><span class="nav-icon" data-icon="compare"></span><span class="nav-label">Compare</span></a>
             <a class="nav-btn" href="#/settings" data-view="settings"><span class="nav-icon" data-icon="settings"></span><span class="nav-label">Settings</span></a>
           </nav>
           <button type="button" class="nav-btn nav-refresh" id="nav-refresh">
@@ -61,6 +62,10 @@
             <span class="search-icon">⌕</span>
             <input id="city-input" type="text" placeholder="Search city" autocomplete="off" required
                    role="combobox" aria-expanded="false" aria-controls="suggestions" aria-autocomplete="list" />
+            <!-- Shown only where the browser supports speech recognition -->
+            <button type="button" class="mic-btn" id="mic-btn" aria-label="Search by voice" title="Search by voice" hidden>
+              <span data-icon="mic"></span>
+            </button>
             <ul id="suggestions" class="suggestions" role="listbox" hidden></ul>
           </form>
           <button type="button" class="locate-btn" id="locate-btn" aria-label="Use my location" title="Use my location">
@@ -90,6 +95,7 @@
           <div class="hero-desc" id="hero-desc"></div>
           <div class="hero-range" id="hero-range"></div>
           <div class="hero-updated" id="hero-updated" aria-live="polite"></div>
+          <button type="button" class="btn btn-small share-btn" data-share><span data-icon="share"></span>Share</button>
         </div>
 
         <!-- Forecast sheet: hourly / weekly pills -->
@@ -104,6 +110,12 @@
 
         <!-- Rain in 15-minute steps for the next 2 hours -->
         <div class="card rain-next" id="rain-next" hidden></div>
+
+        <!-- Advice for today, built from the forecast -->
+        <div class="home-section" id="tips-section" hidden>
+          <div class="section-head"><h2>Today's tips</h2></div>
+          <div class="tips" id="tips"></div>
+        </div>
 
         <!-- Detail tiles -->
         <div class="home-section">
@@ -152,7 +164,10 @@
                 <div class="value" id="wind"></div>
                 <div class="label">Wind speed</div>
               </div>
-              <button type="button" class="save-btn" id="save-btn">☆ Save</button>
+              <div class="current-actions">
+                <button type="button" class="save-btn" id="save-btn">☆ Save</button>
+                <button type="button" class="save-btn" data-share><span data-icon="share"></span> Share</button>
+              </div>
             </div>
             <div class="hourly" id="hourly"></div>
             <div class="hour-detail" id="hour-detail" aria-live="polite"></div>
@@ -262,6 +277,44 @@
             </div>
           </div>
           <div id="world-map" class="world-map"></div>
+        </div>
+      </section>
+
+      <!-- Compare two cities -->
+      <section class="view compare" id="view-compare" aria-labelledby="compare-title" hidden>
+        <h2 class="page-title" id="compare-title">Compare cities</h2>
+        <div class="compare-pickers">
+          <div class="search compare-search">
+            <i class="cmp-dot cmp-a" aria-hidden="true"></i>
+            <input id="cmp-a" type="text" placeholder="First city" autocomplete="off" aria-label="First city"
+                   role="combobox" aria-expanded="false" aria-controls="cmp-a-list" aria-autocomplete="list" />
+            <ul id="cmp-a-list" class="suggestions" role="listbox" hidden></ul>
+          </div>
+          <button type="button" class="locate-btn" id="cmp-swap" aria-label="Swap the two cities" title="Swap">
+            <span data-icon="swap"></span>
+          </button>
+          <div class="search compare-search">
+            <i class="cmp-dot cmp-b" aria-hidden="true"></i>
+            <input id="cmp-b" type="text" placeholder="Second city" autocomplete="off" aria-label="Second city"
+                   role="combobox" aria-expanded="false" aria-controls="cmp-b-list" aria-autocomplete="list" />
+            <ul id="cmp-b-list" class="suggestions" role="listbox" hidden></ul>
+          </div>
+        </div>
+
+        <div class="compare-cards" id="compare-cards"></div>
+        <ul class="compare-summary" id="compare-summary"></ul>
+
+        <div class="card compare-block">
+          <h3>Side by side</h3>
+          <table class="compare-table" id="compare-table"></table>
+        </div>
+
+        <div class="card compare-block">
+          <div class="card-head">
+            <h3>Next 7 days</h3>
+            <div class="compare-legend" id="compare-legend"></div>
+          </div>
+          <div class="compare-chart" id="compare-chart"></div>
         </div>
       </section>
 
