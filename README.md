@@ -76,8 +76,6 @@ WEATHER APP/
 │       └── map.js          mini map + world map page (Leaflet)
 ├── data/
 │   └── cities.json         ~4000 larger cities for suggestions and naming your location
-├── docs/
-│   └── design.png          the UI design this app follows
 ├── package.json            project info, scripts and dependencies
 └── README.md
 ```
