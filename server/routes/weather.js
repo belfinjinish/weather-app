@@ -18,6 +18,18 @@ const placeCache = createCache({ ttlMs: 24 * 60 * 60 * 1000, maxEntries: 500 });
 
 const router = express.Router();
 
+// Open-Meteo answers errors as { error: true, reason: "..." }; turn those into a thrown Error
+// whose message says what went wrong (it is logged and sent back to the browser).
+class UpstreamError extends Error {}
+async function getJson(url, options) {
+  const response = await fetch(url, options);
+  const body = await response.json().catch(() => null);
+  if (!response.ok || !body || body.error) {
+    throw new UpstreamError(`Open-Meteo ${response.status}: ${body?.reason || "unexpected answer"}`);
+  }
+  return body;
+}
+
 router.get("/", async (req, res) => {
   try {
     const city = (req.query.city || "").toString().trim();
@@ -41,7 +53,7 @@ router.get("/", async (req, res) => {
       place = placeCache.get(nameKey);
       if (!place) {
         const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1`;
-        const geoData = await (await fetch(geoUrl)).json();
+        const geoData = await getJson(geoUrl);
         if (!geoData.results || geoData.results.length === 0) {
           return res.status(404).json({ error: `City "${city}" not found.` });
         }
@@ -70,8 +82,8 @@ router.get("/", async (req, res) => {
       `&current=us_aqi,pm2_5`;
 
     const [w, airData] = await Promise.all([
-      fetch(weatherUrl).then((r) => r.json()),
-      fetch(airUrl, { signal: AbortSignal.timeout(5000) }).then((r) => r.json()).catch(() => null),
+      getJson(weatherUrl),
+      getJson(airUrl, { signal: AbortSignal.timeout(5000) }).catch(() => null),
     ]);
 
     // Index of the current hour in the hourly series, matched on "YYYY-MM-DDTHH".
@@ -153,7 +165,11 @@ router.get("/", async (req, res) => {
     res.json(body);
   } catch (err) {
     console.error(err);
-    res.status(500).json({ error: "Could not fetch weather. Try again." });
+    const upstream = err instanceof UpstreamError;
+    res.status(upstream ? 502 : 500).json({
+      error: "Could not fetch weather. Try again.",
+      detail: upstream ? err.message : undefined,   // the weather service's own reason, safe to show
+    });
   }
 });
 
