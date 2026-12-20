@@ -145,6 +145,7 @@ function renderHome(d) {
   renderPills(d);
   renderNextRain(d);
   renderTips(d);
+  renderHealth(d);
   renderTiles(d);
   updateFreshness();
 }
@@ -164,6 +165,7 @@ function renderHomeSkeleton(note = "Loading weather…") {
   $("panel-weekly").innerHTML = `<div class="pill skel"></div>`.repeat(10);
   $("rain-next").hidden = true;
   $("tips-section").hidden = true;
+  $("health-section").hidden = true;
   $("alerts").hidden = true;
   const tile = (cls = "") =>
     `<div class="card tile ${cls}">${bar("skel-head")}${bar("skel-value")}${bar("skel-sub")}</div>`;
@@ -244,11 +246,6 @@ function buildTips(d) {
       text: `Rain is likely ${at(h, wetIndex)} (${h.rainChance}% chance).` });
   }
 
-  if (d.air && d.air.aqi > 100) {
-    tips.push({ icon: "air", warn: true, title: d.air.aqi > 150 ? "Wear a mask outside" : "Go easy outdoors",
-      text: `Air quality is ${levelFor(AQI_LEVELS, d.air.aqi).toLowerCase()} (AQI ${d.air.aqi}). Avoid long or hard exercise outside.` });
-  }
-
   // Strong sun: hours still ahead today with UV 6 or more (chart data starts at midnight)
   const strongSun = d.chart.time
     .map((time, i) => ({ time, uv: d.chart.uv[i] }))
@@ -298,6 +295,71 @@ function renderTips(d) {
     <div class="card advice ${t.warn ? "warn" : ""}">
       <span class="advice-icon">${Icons.ui(t.icon)}</span>
       <div><strong>${t.title}</strong><p>${t.text}</p></div>
+    </div>`).join("");
+}
+
+// ---------- Home: health today ----------
+// Advice from air quality (US AQI, following the US EPA guidance) and the feels-like
+// temperature over the next 12 hours. `for` lists the people most affected.
+const SENSITIVE = ["Asthma", "Heart or lung disease", "Children", "Older adults"];
+
+function buildHealth(d) {
+  const items = [];
+  const aqi = d.air?.aqi;
+
+  if (aqi > 200) {
+    items.push({ icon: "air", warn: true, title: "Unhealthy air for everyone",
+      text: `AQI ${aqi}. Stay indoors with windows closed if you can. Outside, wear a well-fitting N95 mask.`,
+      for: ["Everyone"] });
+  } else if (aqi > 150) {
+    items.push({ icon: "air", warn: true, title: "Limit time outdoors",
+      text: `AQI ${aqi}. Everyone should cut down hard outdoor exercise. Sensitive groups should avoid it and keep medicines close.`,
+      for: ["Everyone", ...SENSITIVE] });
+  } else if (aqi > 100) {
+    items.push({ icon: "air", warn: true, title: "Take care if you have asthma",
+      text: `AQI ${aqi}. Sensitive groups should take it easy outdoors. Keep a reliever inhaler with you.`,
+      for: SENSITIVE });
+  } else if (aqi > 50) {
+    items.push({ icon: "air", title: "Air is moderate",
+      text: `AQI ${aqi}. Fine for most people. If your breathing is very sensitive, choose lighter outdoor exercise.`,
+      for: ["Asthma"] });
+  }
+
+  const feels = d.hourly.map((h) => h.feelsLike);
+  const hottest = Math.max(...feels), coldest = Math.min(...feels);
+  if (hottest >= 40) {
+    items.push({ icon: "feels", warn: true, title: "Dangerous heat",
+      text: `Feels like up to ${deg(hottest)}. Stay in the shade or indoors at midday, drink water often and check on people who live alone.`,
+      for: ["Older adults", "Babies and children", "Heart disease", "Outdoor workers"] });
+  } else if (hottest >= 32) {
+    items.push({ icon: "feels", warn: true, title: "Hot: drink water",
+      text: `Feels like up to ${deg(hottest)}. Drink water before you feel thirsty and take breaks in the shade.`,
+      for: ["Older adults", "Babies and children", "Outdoor workers"] });
+  }
+  if (coldest <= 0) {
+    items.push({ icon: "feels", warn: true, title: coldest <= -10 ? "Very cold air" : "Cold air",
+      text: `Feels like down to ${deg(coldest)}. Cold air can set off asthma: cover your nose and mouth with a scarf, and dress in layers.`,
+      for: ["Asthma", "Older adults", "Babies"] });
+  }
+
+  if (!items.length) {
+    items.push({ icon: "heart", ok: true, title: "No health concerns",
+      text: d.air
+        ? `Clean air (AQI ${aqi}) and comfortable temperatures. A good day to be active outside.`
+        : "Comfortable temperatures. Air quality data is not available for this place." });
+  }
+  return items;
+}
+
+function renderHealth(d) {
+  $("health-section").hidden = false;
+  $("health").innerHTML = buildHealth(d).map((t) => `
+    <div class="card advice ${t.warn ? "warn" : ""} ${t.ok ? "ok" : ""}">
+      <span class="advice-icon">${Icons.ui(t.icon)}</span>
+      <div>
+        <strong>${t.title}</strong><p>${t.text}</p>
+        ${t.for ? `<div class="advice-for" aria-label="Most affected">${t.for.map((w) => `<span>${w}</span>`).join("")}</div>` : ""}
+      </div>
     </div>`).join("");
 }
 
