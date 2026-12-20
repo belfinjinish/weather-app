@@ -116,6 +116,24 @@
           <div class="hero-range" id="hero-range"></div>
           <div class="hero-updated" id="hero-updated" aria-live="polite"></div>
           <button type="button" class="btn btn-small share-btn" data-share><span data-icon="share"></span>Share</button>
+          <button type="button" class="ask-btn" id="ask-btn" aria-expanded="false" aria-controls="ask-panel">
+            <span data-icon="chat"></span><span>Ask about the weather</span>
+          </button>
+
+          <!-- Quick questions about the city on screen, answered from its forecast (js/ask.js) -->
+          <div class="ask-panel" id="ask-panel" role="dialog" aria-labelledby="ask-title" hidden>
+            <div class="ask-head">
+              <span class="ask-avatar" data-icon="chat"></span>
+              <strong id="ask-title">Ask about the weather</strong>
+              <button type="button" class="ask-close" id="ask-close" aria-label="Close"><span data-icon="close"></span></button>
+            </div>
+            <div class="ask-log" id="ask-log" aria-live="polite"></div>
+            <div class="ask-chips" id="ask-chips"></div>
+            <form class="ask-form" id="ask-form">
+              <input id="ask-input" type="text" placeholder="Type a question…" aria-label="Your question" autocomplete="off" maxlength="120" />
+              <button type="submit" class="ask-send" aria-label="Send"><span data-icon="arrow"></span></button>
+            </form>
+          </div>
         </div>
 
         <!-- Forecast sheet: hourly / weekly pills -->
@@ -407,5 +425,6 @@
   <script src="js/background.js"></script>
   <script src="js/map.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/ask.js"></script>
 </body>
 </html>

@@ -71,7 +71,8 @@
     `weather_code,is_day,precipitation` +
     `&hourly=temperature_2m,weather_code,relative_humidity_2m,uv_index,precipitation,pressure_msl,` +
     `apparent_temperature,wind_speed_10m,precipitation_probability,is_day,wind_gusts_10m` +
-    `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,daylight_duration` +
+    `&daily=weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,daylight_duration,` +
+    `precipitation_sum,precipitation_probability_max` +
     // 15-minute data; outside Europe and North America it is interpolated from hourly models
     `&minutely_15=precipitation&forecast_minutely_15=${RAIN_STEPS + 2}` +
     `&forecast_days=10&timezone=auto`;
@@ -183,6 +184,8 @@
         min: w.daily.temperature_2m_min[i],
         code: w.daily.weather_code[i],
         description: describe(w.daily.weather_code[i]),
+        rain: w.daily.precipitation_sum?.[i] ?? null,                    // mm for the day
+        rainChance: w.daily.precipitation_probability_max?.[i] ?? null,  // highest hourly chance, %
       })),
       sun: {
         sunrise: w.daily.sunrise[0],

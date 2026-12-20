@@ -2,12 +2,12 @@
 // Network first: when online everything comes fresh from the server (so code changes show up
 // on the next reload); each answer is also saved, and used when the network is unavailable.
 
-const CACHE = "weather-v3";
+const CACHE = "weather-v4";
 
 // The app itself, saved on install so it opens even if the first visit ends offline
 const APP_FILES = [
   "/", "/css/style.css",
-  "/js/weather-core.js", "/js/icons.js", "/js/background.js", "/js/map.js", "/js/app.js",
+  "/js/weather-core.js", "/js/icons.js", "/js/background.js", "/js/map.js", "/js/app.js", "/js/ask.js",
   "/vendor/leaflet/leaflet.js", "/vendor/leaflet/leaflet.css",
   "/manifest.webmanifest", "/icons/icon-192.png",
 ];

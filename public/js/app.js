@@ -231,6 +231,10 @@ function renderNextRain(d) {
 // ---------- Home: today's tips ----------
 // Plain-language advice from the next 12 hours. Most important first; at most 4 are shown.
 // warn: true marks a tip about something unpleasant (rain, poor air, strong sun, wind).
+// Clothing for a feels-like temperature in °C (also used by ask.js)
+const wearFor = (f) => f <= 0 ? "a warm coat, hat and gloves" : f < 10 ? "a warm jacket" : f < 18 ? "a light jacket or a sweater"
+  : f < 26 ? "a T-shirt; it's comfortable out" : "light, loose clothes and drink plenty of water";
+
 function buildTips(d) {
   const c = d.current;
   const next = d.hourly;                 // the next 12 hours, [0] = now
@@ -267,9 +271,7 @@ function buildTips(d) {
 
   // What to wear, from the feels-like temperature
   const f = c.feelsLike;
-  const wear = f <= 0 ? "a warm coat, hat and gloves" : f < 10 ? "a warm jacket" : f < 18 ? "a light jacket or a sweater"
-    : f < 26 ? "a T-shirt; it's comfortable out" : "light, loose clothes and drink plenty of water";
-  tips.push({ icon: "shirt", title: "What to wear", text: `Feels like ${deg(f)}. Wear ${wear}.` });
+  tips.push({ icon: "shirt", title: "What to wear", text: `Feels like ${deg(f)}. Wear ${wearFor(f)}.` });
 
   // Best time to be outside: dry hours, feels-like closest to 22 °C, daylight preferred
   const candidates = next
